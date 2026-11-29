@@ -222,7 +222,7 @@ The repository also includes two Python 3.10+ command-line tools for maintaining
 
 Run the Python test suite with `python3 -m unittest discover -s tests`. Its Zotero requests are mocked.
 
-Maintenance errors include a phase, a diagnostic code, and a trace ID. The Java service log records those same identifiers. Share the diagnostic fields when troubleshooting. [Maintenance diagnostics](docs/deployment.md#troubleshooting-maintenance)
+Maintenance errors include a phase, a diagnostic code, and a trace ID. The Java service log records those same identifiers. A successful maintenance response includes `diagnosticsVersion`, which confirms the JAR and Python worker agree on the diagnostics protocol. Share the diagnostic fields when troubleshooting. [Maintenance diagnostics](docs/deployment.md#troubleshooting-maintenance)
 
 ## Scope and limits
 

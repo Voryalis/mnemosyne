@@ -26,6 +26,7 @@ else:
 ID = re.compile(r"[0-9a-f]{32}")
 MAX_SNAPSHOT_BYTES = 32 * 1024 * 1024
 PLAN_LIFETIME = 30 * 60
+DIAGNOSTICS_VERSION = 1
 
 
 class RequestError(ValueError):
@@ -575,4 +576,4 @@ def main():
 
 
 if __name__ == "__main__":
-    print(json.dumps(main()))
+    print(json.dumps(main() | {"diagnosticsVersion": DIAGNOSTICS_VERSION}))

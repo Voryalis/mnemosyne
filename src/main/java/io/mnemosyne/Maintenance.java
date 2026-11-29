@@ -1,9 +1,9 @@
 package io.mnemosyne;
 
+import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -12,6 +12,7 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 
 final class Maintenance {
+    private static final int DIAGNOSTICS_VERSION = 1;
     private static final int MAX_OUTPUT = 1024 * 1024;
     private static final Set<String> WORKER_CODES = Set.of("pagination_headers", "library_changed",
             "page_shape", "record_shape", "pagination_inconsistent", "invalid_request", "validation",
@@ -75,17 +76,23 @@ final class Maintenance {
             }
             JsonNode result;
             try {
-                result = Zotero.JSON.readTree(new String(response, StandardCharsets.UTF_8));
+                result = Zotero.JSON.readerFor(JsonNode.class)
+                        .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readValue(response);
             } catch (RuntimeException invalid) {
                 throw protocolFailure(trace);
             }
             if (result == null || !result.isObject()) throw protocolFailure(trace);
+            var version = result.path("diagnosticsVersion");
+            if (!version.isInt() || version.intValue() != DIAGNOSTICS_VERSION) {
+                throw failure(trace, "worker", "worker_version",
+                        "The Python worker diagnostics version does not match the JAR. Deploy both from the same checkout.");
+            }
             if (result.has("error")) {
                 String code = result.path("diagnostic").path("code").asText();
                 String phase = result.path("diagnostic").path("phase").asText();
                 String message = result.path("error").asText();
                 if (!WORKER_CODES.contains(code) || !WORKER_PHASES.contains(phase)
-                        || message.isBlank() || message.length() > 512) {
+                        || !result.path("error").isTextual() || message.isBlank() || message.length() > 512) {
                     throw protocolFailure(trace);
                 }
                 throw failure(trace, phase, code, message);

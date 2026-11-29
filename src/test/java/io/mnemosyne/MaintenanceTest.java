@@ -39,7 +39,7 @@ class MaintenanceTest {
                 import os, sys
                 sys.stdin.read()
                 print(os.environ['ZOTERO_API_KEY'] + ' private-url', file=sys.stderr)
-                print('{"error":"Python could not verify TLS.","diagnostic":{"phase":"scan_items","code":"tls_certificate"}}')
+                print('{"diagnosticsVersion":1,"error":"Python could not verify TLS.","diagnostic":{"phase":"scan_items","code":"tls_certificate"}}')
                 """);
         var logs = new ByteArrayOutputStream();
         PrintStream original = System.err;
@@ -63,7 +63,7 @@ class MaintenanceTest {
         Files.writeString(script, """
                 import sys
                 sys.stdin.read()
-                print('{"error":"https://private.example/?token=synthetic-key"}')
+                print('{"diagnosticsVersion":1,"error":"https://private.example/?token=synthetic-key"}')
                 """);
         var invalid = assertThrows(IllegalArgumentException.class, () -> invoke());
         assertTrue(invalid.getMessage().contains("worker_protocol"));
@@ -76,6 +76,24 @@ class MaintenanceTest {
         var exited = assertThrows(IllegalArgumentException.class, () -> invoke());
         assertTrue(exited.getMessage().contains("worker_exit"));
         assertFalse(exited.getMessage().contains("private payload"));
+    }
+
+    @Test
+    void rejectsLegacySuccessAndGarbageAfterVersionedJson() throws IOException {
+        Files.writeString(script, """
+                import sys
+                sys.stdin.read()
+                print('{"items":[]}')
+                """);
+        assertTrue(assertThrows(IllegalArgumentException.class, this::invoke).getMessage().contains("worker_version"));
+        Files.writeString(script, """
+                import sys
+                sys.stdin.read()
+                print('{"diagnosticsVersion":1,"items":[]} private payload')
+                """);
+        var error = assertThrows(IllegalArgumentException.class, this::invoke);
+        assertTrue(error.getMessage().contains("worker_protocol"));
+        assertFalse(error.getMessage().contains("private payload"));
     }
 
     private void invoke() throws IOException, InterruptedException {

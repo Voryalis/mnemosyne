@@ -75,7 +75,7 @@ Maintenance errors include a phase, a code, and a trace ID. Use the trace ID to 
 | `upstream_http` | Use the reported HTTP status to check Zotero access, rate limits, or upstream availability. |
 | `pagination_headers`, `page_shape`, or `record_shape` | The scan received missing headers or an invalid Zotero response. The phase identifies the endpoint family. |
 | `library_changed` or `pagination_inconsistent` | Rerun the preview once the library is stable. The scan stops before creating a plan. |
-| `worker_protocol` or `worker_exit` | Check that the deployed JAR and Python scripts are from the same revision. Verify the service interpreter and its dependencies. |
+| `worker_version`, `worker_protocol`, or `worker_exit` | Check that the deployed JAR and Python scripts are from the same revision. Verify the service interpreter and its dependencies. |
 
 For a Fish shell, run these commands from the checkout after the fix lands on `main`. Substitute the existing worker virtual environment. If the service supervisor sets its own environment, use the same interpreter and `PATH` there.
 
@@ -87,4 +87,4 @@ set -gx PATH "$mnemosyne_venv/bin" $PATH
 mvn clean verify
 ```
 
-Deploy the rebuilt JAR together with the matching `scripts/` directory and restart the MCP server using the existing service configuration. Restart the tunnel if it launches the server. In ChatGPT, retry `plan_child_note_cleanup` with a known parent key and leave the plan unapplied. If it fails, capture the phase, code, and trace ID.
+Deploy the rebuilt JAR together with the matching `scripts/` directory and restart the MCP server using the existing service configuration. Restart the tunnel if it launches the server. In ChatGPT, run `list_backups` and check for `"diagnosticsVersion": 1` in the tool response. Then retry `plan_child_note_cleanup` with a known parent key and leave the plan unapplied. If it fails, capture the phase, code, and trace ID.

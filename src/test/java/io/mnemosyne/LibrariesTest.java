@@ -204,6 +204,7 @@ class LibrariesTest {
                 request = json.load(sys.stdin)
                 output = {field: request[field] for field in ('allowWrite', 'library', 'args')}
                 output['proxy'] = os.environ.get('MNEMOSYNE_PROXY')
+                output['diagnosticsVersion'] = 1
                 print(json.dumps(output))
                 """);
         var tools = new ResearchTools(mock(request -> identity(USER_GRANT)), config);
