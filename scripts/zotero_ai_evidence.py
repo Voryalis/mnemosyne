@@ -335,13 +335,14 @@ def write_manifest(manifest, rows):
     return evidence
 
 
-def preview(evidence):
+def preview(evidence, group=GROUP, root=ROOT, *, personal=False):
     entries = [{"collection": COLLECTIONS[item.category], "title": item.title,
                 "activity": item.activity, "filename": item.filename,
                 "sha256": item.digest, "bytes": len(item.content)}
                for item in evidence]
-    plan_id = sha(json.dumps([GROUP, ROOT, COLLECTIONS, entries], sort_keys=True).encode())
-    return {"group": GROUP, "parent": ROOT, "subcollections": list(COLLECTIONS.values()),
+    scope = ["users", group] if personal else group
+    plan_id = sha(json.dumps([scope, root, COLLECTIONS, entries], sort_keys=True).encode())
+    return {("user" if personal else "group"): group, "parent": root, "subcollections": list(COLLECTIONS.values()),
             "evidence": entries, "index": COLLECTIONS["compliance"], "plan_sha256": plan_id}
 
 
@@ -404,8 +405,10 @@ def matches(current, expected, fields):
 
 
 class EvidenceArchive:
-    def __init__(self, api):
+    def __init__(self, api, root=ROOT, library=None):
         self.api = api
+        self.root = root
+        self.library = library or f"/groups/{GROUP}"
 
     def lookup(self, kind, key):
         try:
@@ -427,14 +430,14 @@ class EvidenceArchive:
             raise RuntimeError(f"Existing {kind} {key} conflicts with the reviewed evidence")
         return current
 
-    def collections(self):
-        root = self.lookup("collections", ROOT)
+    def collections(self, create=True):
+        root = self.lookup("collections", self.root)
         if not root or root.get("deleted") or root.get("name", "").casefold() != "ai-use logs":
             raise RuntimeError("Expected AI-use logs at the configured collection key")
         existing = {}
         start = 0
         while True:
-            page = self.api.request(f"/collections/{ROOT}/collections?limit=100&start={start}")
+            page = self.api.request(f"/collections/{self.root}/collections?limit=100&start={start}")
             for entry in page:
                 record = entry["data"]
                 name = record["name"]
@@ -446,9 +449,12 @@ class EvidenceArchive:
                 break
             start += len(page)
         for category, name in COLLECTIONS.items():
-            key = existing.get(name, zotero_key(f"{ROOT}:collection:{category}"))
-            self.ensure("collections", {"key": key, "name": name, "parentCollection": ROOT},
-                        ("name", "parentCollection"))
+            key = existing.get(name, zotero_key(f"{self.root}:collection:{category}"))
+            expected = {"key": key, "name": name, "parentCollection": self.root}
+            if create:
+                self.ensure("collections", expected, ("name", "parentCollection"))
+            else:
+                self.verify_record("collections", expected, ("name", "parentCollection"))
             existing[name] = key
         return {category: existing[name] for category, name in COLLECTIONS.items()}
 
@@ -480,33 +486,50 @@ class EvidenceArchive:
         remote = self.lookup("items", key)
         if not remote or remote.get("deleted") or remote.get("md5") != md5:
             raise RuntimeError(f"Uploaded file metadata mismatch for attachment {key}")
+        self.verify_file(key, item)
+
+    def verify_file(self, key, item):
         stored = self.api.request(f"/items/{key}/file", raw_response=True,
                                   max_response_bytes=len(item.content))
         if sha(stored) != item.digest:
             raise RuntimeError(f"Uploaded file bytes did not verify for attachment {key}")
 
-    def archive(self, evidence, plan_id):
-        collections = self.collections()
+    def verify_record(self, kind, expected, fields):
+        current = self.lookup(kind, expected["key"])
+        if (not current or current.get("deleted") or current.get("parentItem")
+                or not matches(current, expected, fields)):
+            raise RuntimeError(f"Archived record did not verify: {expected['key']}")
+        return current
+
+    def archive(self, evidence, plan_id, *, verify_only=False):
+        collections = self.collections(create=not verify_only)
+        ensure = self.verify_record if verify_only else self.ensure
+        verified = []
         links = []
         for item in evidence:
-            key = zotero_key(f"{ROOT}:sha256:{item.digest}")
+            key = zotero_key(f"{self.root}:sha256:{item.digest}")
             data = {"key": key, "itemType": "attachment", "linkMode": "imported_file",
                     "title": item.title, "filename": item.filename, "charset": "utf-8",
                     "contentType": "text/plain", "collections": [collections[item.category]],
                     "note": f"<p>SHA-256: {item.digest}</p>"}
-            current = self.ensure("items", data, ("itemType", "linkMode", "title", "filename",
+            current = ensure("items", data, ("itemType", "linkMode", "title", "filename",
                                                   "collections", "note", "contentType"))
-            self.upload(key, item, current)
+            if verify_only:
+                self.verify_file(key, item)
+            else:
+                self.upload(key, item, current)
+            verified.append({"key": key, "sha256": item.digest})
             print(f"Verified stored evidence {key}.", flush=True)
-            url = f"https://www.zotero.org/groups/{GROUP}/items/{key}"
+            url = f"https://www.zotero.org{self.library}/items/{key}"
             links.append(f'<li>{html.escape(item.activity)} — <a href="{url}">'
                          f'{html.escape(item.title)}</a> ({html.escape(COLLECTIONS[item.category])})</li>')
-        index = {"key": zotero_key(f"{ROOT}:index:{plan_id}"), "itemType": "note",
+        index = {"key": zotero_key(f"{self.root}:index:{plan_id}"), "itemType": "note",
                  "collections": [collections["compliance"]],
                  "note": "<h1>AI-use evidence index</h1><ul>" + "".join(links)
                          + f"</ul><p>Reviewed plan SHA-256: {plan_id}</p>"}
-        self.ensure("items", index, ("itemType", "collections", "note"))
+        ensure("items", index, ("itemType", "collections", "note"))
         print(f"Verified index note {index['key']}.")
+        return {"items": verified, "index": index["key"], "planSha256": plan_id}
 
 
 def main():

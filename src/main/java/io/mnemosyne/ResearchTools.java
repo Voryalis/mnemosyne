@@ -11,6 +11,10 @@ import tools.jackson.databind.JsonNode;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Base64;
+import java.util.HexFormat;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -24,18 +28,36 @@ final class ResearchTools {
     private final Zotero zotero;
     private final Map<String, String> libraries;
 
+    private final Config config;
+    private final String secret;
+    private final Maintenance maintenance;
+
     ResearchTools(Zotero zotero, Map<String, String> libraries) {
+        this(zotero, libraries, null);
+    }
+
+    ResearchTools(Zotero zotero, Config config) {
+        this(zotero, config.libraries, config);
+    }
+
+    private ResearchTools(Zotero zotero, Map<String, String> libraries, Config config) {
         this.zotero = zotero;
         this.libraries = libraries;
+        this.config = config;
+        this.secret = zotero.secret();
+        this.maintenance = config == null ? null : new Maintenance(config);
     }
 
     List<SyncToolSpecification> specifications() {
         Map<String, Object> paging = Map.of("start", INTEGER, "limit", INTEGER);
         Map<String, Object> item = Map.of("key", STRING);
         Map<String, Object> chunks = Map.of("offset", INTEGER, "chars", INTEGER);
-        return List.of(
+        var tools = new ArrayList<>(List.of(
                 tool("list_libraries", "List the configured Zotero libraries.", false, Map.of(), List.of(),
-                        args -> Map.of("libraries", libraries.keySet().stream().sorted().toList())),
+                        args -> Map.of("libraries", libraries.keySet().stream().sorted().toList(),
+                                "accessMode", config != null && config.readWrite ? "read-write" : "read-only",
+                                "writeLibraries", config != null && config.readWrite
+                                        ? config.writableLibraries.stream().sorted().toList() : List.of())),
                 tool("search", "Search Zotero titles, creators and years. Use returned IDs with fetch.", true,
                         fields(paging, Map.of("query", STRING)), List.of("query"), this::search),
                 tool("fetch", "Fetch a Zotero search result with text and citation metadata.", false,
@@ -47,9 +69,21 @@ final class ResearchTools {
                                 Map.of(), start(args), limit(args)))),
                 tool("get_reference", "Get the complete Zotero metadata for an item.", true, item, List.of("key"),
                         args -> zotero.json(itemPath(args))),
-                tool("list_attachments", "List synchronized and linked attachments for a reference.",
-                        true, fields(item, paging), List.of("key"), args -> children(args, "attachment")),
-                tool("read_attachment", "Read a text chunk from a PDF page, DOCX body or XLSX workbook.",
+                tool("list_attachments", "List standalone attachments, or child attachments when key is supplied.",
+                        true, fields(item, paging), List.of(), args -> children(args, "attachment")),
+                tool("list_standalone_notes", "List standalone Zotero notes.",
+                        true, paging, List.of(), args -> page(zotero.page(library(args) + "/items/top",
+                                Map.of("itemType", "note"), start(args), limit(args)))),
+                tool("list_items", "List all item types or filter by Zotero item type and collection.",
+                        true, fields(paging, Map.of("collection", STRING, "itemType", STRING)), List.of(),
+                        this::items),
+                tool("download_attachment", "Download Zotero-stored bytes as bounded Base64 chunks. Use verify_attachment to compare an independent SHA-256.",
+                        true, fields(item, fields(chunks, Map.of("expectedSha256", STRING))), List.of("key"),
+                        this::download),
+                tool("verify_attachment", "Download the attachment independently and compare its SHA-256 against a trusted expected digest.",
+                        true, fields(item, Map.of("expectedSha256", STRING)), List.of("key", "expectedSha256"),
+                        this::verify),
+                tool("read_attachment", "Read a text chunk from PDF, DOCX, XLSX, TXT, Markdown, JSON, CSV or BibTeX.",
                         true, fields(fields(item, chunks), Map.of("page", INTEGER)), List.of("key"),
                         this::attachment),
                 tool("list_notes", "List research notes in a library or under a parent Zotero item.",
@@ -69,7 +103,57 @@ final class ResearchTools {
                         true, fields(paging, item), List.of(), this::bibtex),
                 tool("get_source", "Get citation metadata and the parent reference for a note or attachment.",
                         true, item, List.of("key"), args -> source(library(args), zotero.json(itemPath(args))))
-        );
+        ));
+        if (maintenance != null) addMaintenanceTools(tools, paging);
+        return List.copyOf(tools);
+    }
+
+    private void addMaintenanceTools(List<SyncToolSpecification> tools, Map<String, Object> paging) {
+        var keys = Map.of("type", "array", "items", STRING, "maxItems", 50);
+        Map<String, Object> plan = Map.of("planId", STRING, "confirmation", STRING);
+        Map<String, Object> backup = Map.of("backupId", STRING);
+        addMaintenance(tools, "plan_duplicate_consolidation", "Preview consolidation of ordered bibliographic keys; the first key is retained.",
+                Map.of("keys", keys, "trash", Map.of("type", "boolean")), List.of("keys"), false);
+        addMaintenance(tools, "plan_child_note_cleanup", "Detect exact duplicate child notes and preview safe, reversible cleanup.",
+                fields(paging, Map.of("parents", keys)), List.of(), false);
+        addMaintenance(tools, "plan_evidence_archive", "Preview an operator-staged reviewed evidence manifest for a Zotero AI-use logs collection.",
+                Map.of("manifestId", STRING, "root", STRING), List.of("manifestId", "root"), false);
+        addMaintenance(tools, "verify_evidence_archive", "Independently verify archived evidence files and their index against the reviewed manifest.",
+                Map.of("manifestId", STRING, "root", STRING), List.of("manifestId", "root"), false);
+        addMaintenance(tools, "list_backups", "List maintenance backup summaries for the explicitly selected library.",
+                paging, List.of(), false);
+        addMaintenance(tools, "inspect_backup", "Inspect the affected keys and intended changes in a private maintenance backup.",
+                backup, List.of("backupId"), false);
+        addMaintenance(tools, "plan_backup_recovery", "Preview recovery from a maintenance backup; verifies current records before restoring.",
+                backup, List.of("backupId"), false);
+        addMaintenance(tools, "apply_maintenance_plan", "Apply a reviewed maintenance plan. Ask the user to explicitly confirm the exact preview phrase before calling.",
+                plan, List.of("planId", "confirmation"), true);
+    }
+
+    private void addMaintenance(List<SyncToolSpecification> tools, String name, String description,
+            Map<String, Object> properties, List<String> required, boolean write) {
+        var mandatory = new ArrayList<>(required);
+        mandatory.add("library");
+        tools.add(tool(name, description, true, properties, mandatory, write, args -> {
+            String alias = required(args, "library");
+            if (!libraries.containsKey(alias)) throw new IllegalArgumentException("Unknown configured library");
+            if (write && (!config.readWrite || !config.writableLibraries.contains(alias))) {
+                throw new IllegalArgumentException("Writes are disabled for this library");
+            }
+            return maintenance.run(name, libraries.get(alias), args);
+        }));
+    }
+
+    private Object items(Map<String, Object> args) throws IOException, InterruptedException {
+        String path = library(args);
+        if (args.containsKey("collection")) path += "/collections/" + key(required(args, "collection"));
+        var query = new HashMap<String, String>();
+        if (args.containsKey("itemType")) {
+            String value = required(args, "itemType");
+            if (!value.matches("[A-Za-z]+")) throw new IllegalArgumentException("Provide one Zotero item type");
+            query.put("itemType", value);
+        }
+        return page(zotero.page(path + "/items", query, start(args), limit(args)));
     }
 
     private Object search(Map<String, Object> args) throws IOException, InterruptedException {
@@ -113,7 +197,7 @@ final class ResearchTools {
     private Object children(Map<String, Object> args, String type) throws IOException, InterruptedException {
         String path = library(args) + "/items";
         if ("attachment".equals(type)) {
-            path = itemPath(args) + "/children";
+            path = args.containsKey("key") ? itemPath(args) + "/children" : path + "/top";
         } else if (args.containsKey("parent")) {
             path += "/" + key(required(args, "parent")) + "/children";
         }
@@ -130,18 +214,76 @@ final class ResearchTools {
 
     private Object attachment(Map<String, Object> args) throws IOException, InterruptedException {
         var item = zotero.json(itemPath(args));
+        var data = storedAttachment(item);
+        String type = Documents.type(data.path("contentType").asText(), data.path("filename").asText());
+        var context = new LinkedHashMap<String, Object>();
+        context.put("source", source(library(args), item));
+        byte[] bytes = zotero.attachment(itemPath(args) + "/file");
+        checkAttachmentCredentials(bytes);
+        context.putAll(Documents.extract(bytes, type,
+                integer(args, "page", 1, 1, Integer.MAX_VALUE), offset(args), chars(args)));
+        return context;
+    }
+
+    private static JsonNode storedAttachment(JsonNode item) {
         var data = item.path("data");
         requireType(data, "attachment");
         String mode = data.path("linkMode").asText();
         if (!mode.equals("imported_file") && !mode.equals("imported_url")) {
-            throw new IOException("Attachment bytes are available only for Zotero-stored files");
+            throw new IllegalArgumentException("Attachment bytes are available only for Zotero-stored files");
         }
-        String type = Documents.type(data.path("contentType").asText(), data.path("filename").asText());
-        var context = new LinkedHashMap<String, Object>();
-        context.put("source", source(library(args), item));
-        context.putAll(Documents.extract(zotero.attachment(itemPath(args) + "/file"), type,
-                integer(args, "page", 1, 1, Integer.MAX_VALUE), offset(args), chars(args)));
-        return context;
+        return data;
+    }
+
+    private Object download(Map<String, Object> args) throws IOException, InterruptedException {
+        return attachmentBytes(args, true);
+    }
+
+    private Object verify(Map<String, Object> args) throws IOException, InterruptedException {
+        required(args, "expectedSha256");
+        return attachmentBytes(args, false);
+    }
+
+    private Object attachmentBytes(Map<String, Object> args, boolean includeBytes)
+            throws IOException, InterruptedException {
+        String path = itemPath(args);
+        var data = storedAttachment(zotero.json(path));
+        String expected = args.containsKey("expectedSha256") ? required(args, "expectedSha256") : "";
+        if (!expected.isEmpty() && !expected.matches("(?i)[0-9a-f]{64}")) {
+            throw new IllegalArgumentException("Provide a 64-digit SHA-256 hex digest");
+        }
+        byte[] bytes = zotero.attachment(path + "/file");
+        String digest;
+        try {
+            digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+        if (includeBytes) checkAttachmentCredentials(bytes);
+        var result = new LinkedHashMap<String, Object>();
+        result.put("filename", data.path("filename").asText());
+        result.put("size", bytes.length);
+        result.put("sha256", digest);
+        if (!expected.isEmpty()) result.put("verified", expected.equalsIgnoreCase(digest));
+        if (includeBytes) {
+            int offset = integer(args, "offset", 0, 0, bytes.length);
+            if (offset > 0 && expected.isEmpty()) {
+                throw new IllegalArgumentException("Supply the first chunk's SHA-256 for continuation");
+            }
+            if (!expected.isEmpty() && !expected.equalsIgnoreCase(digest)) return result;
+            int end = Math.min(bytes.length, offset + chars(args));
+            result.put("base64", Base64.getEncoder().encodeToString(java.util.Arrays.copyOfRange(bytes, offset, end)));
+            result.put("offset", offset);
+            result.put("nextOffset", end == bytes.length ? null : end);
+        }
+        return result;
+    }
+
+    private void checkAttachmentCredentials(byte[] bytes) {
+        // Binary chunks cannot be redacted without corrupting the download.
+        if (!secret.isEmpty() && new String(bytes, StandardCharsets.UTF_8).contains(secret)) {
+            throw new IllegalArgumentException("Attachment blocked because it contains a configured credential");
+        }
     }
 
     private Object note(Map<String, Object> args) throws IOException, InterruptedException {
@@ -296,13 +438,18 @@ final class ResearchTools {
         return result;
     }
 
-    private static SyncToolSpecification tool(String name, String description, boolean scoped,
+    private SyncToolSpecification tool(String name, String description, boolean scoped,
             Map<String, Object> properties, List<String> required, Operation operation) {
+        return tool(name, description, scoped, properties, required, false, operation);
+    }
+
+    private SyncToolSpecification tool(String name, String description, boolean scoped,
+            Map<String, Object> properties, List<String> required, boolean write, Operation operation) {
         var schema = Map.<String, Object>of("type", "object", "properties",
                 scoped ? fields(properties, LIBRARY) : properties, "required", required,
                 "additionalProperties", false);
         var tool = Tool.builder(name, schema).description(description).annotations(ToolAnnotations.builder()
-                .readOnlyHint(true).destructiveHint(false).idempotentHint(true).openWorldHint(true).build()).build();
+                .readOnlyHint(!write).destructiveHint(write).idempotentHint(!write).openWorldHint(true).build()).build();
         return SyncToolSpecification.builder().tool(tool).callHandler((exchange, request) -> {
             try {
                 var args = request.arguments() == null ? Map.<String, Object>of() : request.arguments();
@@ -318,7 +465,11 @@ final class ResearchTools {
         }).build();
     }
 
-    private static CallToolResult result(String text, boolean error) {
+    private CallToolResult result(String text, boolean error) {
+        if (!secret.isEmpty() && text.contains(secret)) {
+            return CallToolResult.builder().content(List.of(TextContent.builder(
+                    "Tool response blocked because it contains a configured credential").build())).isError(true).build();
+        }
         return CallToolResult.builder().content(List.of(TextContent.builder(text).build())).isError(error).build();
     }
 

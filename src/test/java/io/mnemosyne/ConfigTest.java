@@ -52,4 +52,19 @@ class ConfigTest {
                 """));
         assertEquals(3, detector.findings().size());
     }
+    @Test
+    void writesRequireModeCredentialsAndExplicitLibraryAllowlist() {
+        var env = new java.util.HashMap<>(Map.of("ZOTERO_USER_ID", "123", "ZOTERO_GROUP_IDS", "42",
+                "ZOTERO_API_KEY", "mock-key", "MNEMOSYNE_MAINTENANCE_DIR", "/tmp/state",
+                "MNEMOSYNE_MAINTENANCE_SCRIPT", "/tmp/scripts/zotero_mcp.py"));
+        assertFalse(new Config(env).readWrite);
+        env.put("MNEMOSYNE_ACCESS_MODE", "read-write");
+        assertThrows(IllegalArgumentException.class, () -> new Config(env));
+        env.put("MNEMOSYNE_WRITE_LIBRARIES", "group:99");
+        assertThrows(IllegalArgumentException.class, () -> new Config(env));
+        env.put("MNEMOSYNE_WRITE_LIBRARIES", "group:42");
+        var config = new Config(env);
+        assertTrue(config.readWrite);
+        assertEquals(java.util.Set.of("group:42"), config.writableLibraries);
+    }
 }

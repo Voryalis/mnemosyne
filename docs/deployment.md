@@ -27,3 +27,12 @@ curl -i http://127.0.0.1:8080/mcp \
 ```
 
 An MCP client handles session headers and initialization notifications for subsequent calls. To rotate the service token, update both local service and gateway secret configuration, then restart the MNEMOSYNE process. Rotate the Zotero key independently.
+
+
+## Rebuild and refresh ChatGPT tools
+
+Build with `mvn clean verify` and deploy the new `target/mnemosyne.jar` together with the current `scripts/` directory if maintenance is enabled. Restart MNEMOSYNE and its tunnel or gateway. Keep the public MCP URL and OAuth settings stable where possible.
+
+Connect with an authenticated MCP client and call `tools/list` after initialization. Check that the new research and maintenance tool names appear and that `apply_maintenance_plan` has the destructive annotation. Refresh the custom app's tools in ChatGPT and open a new conversation with the app enabled. If discovery is cached, reconnect the custom app against the current tunnel URL. Confirm discovery with `list_libraries` and a read-only list or verification call. Use a mock library for any write-path validation.
+
+For write deployments, grant access to the custom app only to users authorized to make changes to every library listed in `MNEMOSYNE_WRITE_LIBRARIES`. The gateway controls access to the process, and the process enforces the library allowlist. Review and apply must use the same private maintenance storage. Retain backups according to your library's recovery policy and preserve the staged manifest for independent evidence verification.

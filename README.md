@@ -16,7 +16,7 @@
 
 In Greek mythology, Mnemosyne personifies memory. This project brings a researcher's accumulated reading into an AI session. Search Zotero for a reference, open an attached paper or note, then cite the original source using its bibliographic record and a page or cell locator.
 
-MNEMOSYNE is a read-only Java MCP server for personal and group Zotero libraries, including private groups authorized by your Zotero API key. It uses the Zotero Web API v3 and supports local stdio and authenticated Streamable HTTP.
+MNEMOSYNE is a Java MCP server with read-only access by default for personal and group Zotero libraries, including private groups authorized by your Zotero API key. It uses the Zotero Web API v3 and supports local stdio and authenticated Streamable HTTP.
 
 ## Installation
 
@@ -69,7 +69,7 @@ A running stdio server waits for MCP messages. In an MCP client, configure the c
 
 | Environment variable | Purpose |
 | --- | --- |
-| `ZOTERO_API_KEY` | Read-only Zotero key. May be omitted for resources available without credentials. |
+| `ZOTERO_API_KEY` | Zotero key. Use read access by default and grant write access only for explicitly authorized libraries. May be omitted for public reads. |
 | `ZOTERO_USER_ID` | Numeric ID of the personal library. |
 | `ZOTERO_GROUP_IDS` | Comma-separated numeric group IDs. Configure a user ID, group IDs, or both. |
 | `MNEMOSYNE_PROXY` | Empty for direct connections. Use `http://proxy.example:3128` for HTTP CONNECT, or `socks5h://127.0.0.1:1080` for SOCKS5 with proxy-side destination DNS. `socks5://` is an alias with the same DNS behavior. |
@@ -85,8 +85,10 @@ For a Linux service, use a dedicated unprivileged account and supply the environ
 | `list_libraries` | Configured personal and group library aliases |
 | `search`, `fetch` | Title, creator and year search with stable result IDs, followed by citation-ready Zotero metadata |
 | `list_references`, `list_collections`, `get_reference` | Reference pages, collection hierarchy keys, and complete Zotero item records |
-| `list_attachments`, `read_attachment` | Attachment descriptors and extracted PDF, DOCX, or XLSX chunks |
-| `list_notes`, `read_note` | Standalone and child notes with plain text and source metadata |
+| `list_items` | All item types at library or collection scope, optionally filtered by Zotero item type |
+| `list_attachments`, `read_attachment` | Standalone or child attachments and text chunks from PDF, DOCX, XLSX, TXT, Markdown, JSON, CSV, or BibTeX |
+| `download_attachment`, `verify_attachment` | Base64 file chunks and a separate download that compares SHA-256 with a trusted digest |
+| `list_notes`, `list_standalone_notes`, `read_note` | Standalone and child notes with plain text and source metadata |
 | `search_full_text`, `read_indexed_text` | Zotero's everything search and synced indexed text with coverage fields |
 | `detect_duplicates` | Candidate groups by DOI, URL, or normalized title within the scan window |
 | `export_bibtex` | Zotero-generated BibTeX for an item or a page of references |
@@ -95,6 +97,8 @@ For a Linux service, use a dedicated unprivileged account and supply the environ
 Library aliases are `personal` and `group:<id>`. Calls default to the personal library if configured, or to the only configured group. Supply `library` explicitly when working across groups. For list tools, pass the returned `nextStart` as `start`. A null cursor ends the list. The default page size is 20, with a maximum of 100 (50 for BibTeX export). Duplicate detection defaults to a scan of 200 references and accepts up to 500 at a time.
 
 Text tools accept an `offset` and `chars` (default 6,000, maximum 16,000). Continue with `nextOffset`. PDF offsets are relative to the 1-based physical `page`; use `nextPage` with an offset of zero when a page ends. For printed citations, verify the paper's printed pagination against its physical PDF pages. XLSX output identifies sheets and cell coordinates.
+
+For a binary download, concatenate the independently Base64-decoded chunks in `offset` order. Pass `nextOffset` and the first chunk's `sha256` as `expectedSha256` on each continuation. Pass a digest from a reviewed manifest or another trusted source to `verify_attachment` to compare it with a fresh download. Hash the reassembled file locally to check the reconstructed bytes.
 
 An example prompt after connecting the server:
 
@@ -122,6 +126,31 @@ A local MCP client can connect directly. **ChatGPT needs a reachable HTTPS MCP U
 | Empty PDF page | The page may contain only images. Use an OCRed copy in Zotero, or query the synced index if present. |
 | Zotero asks you to back off | Retry later. The process honors Zotero's `Backoff` and `Retry-After` headers. |
 
+## MCP library management
+
+The maintenance tools appear in MCP discovery in both access modes. Configure Python 3.10+ on a POSIX host and set these variables to enable maintenance previews, backup inspection, and evidence verification. The worker uses direct HTTPS or the configured HTTP proxy. Deployments using SOCKS can continue using the research tools through that proxy.
+
+| Environment variable | Purpose |
+| --- | --- |
+| `MNEMOSYNE_ACCESS_MODE` | `read-only` by default. Set `read-write` to permit confirmed Zotero mutations. |
+| `MNEMOSYNE_WRITE_LIBRARIES` | Comma-separated subset of existing aliases, such as `personal,group:42`. Required in write mode. |
+| `MNEMOSYNE_MAINTENANCE_SCRIPT` | Absolute path to `scripts/zotero_mcp.py` in a trusted checkout. Keep the Python CLI modules beside it. |
+| `MNEMOSYNE_MAINTENANCE_DIR` | Absolute path to a private service-owned directory (mode `0700`) for plans, backups, and staged evidence. |
+
+Every maintenance call requires an explicit `library` alias. A write requires the server's write mode, an authorized alias, Zotero key permissions for that library, and the exact confirmation phrase from the preview. Review the keys and changes, then have the user explicitly approve the phrase before calling `apply_maintenance_plan`. Plans expire after 30 minutes and can only start applying once. The server saves a private backup before the first write. A failure after that point returns the backup ID.
+
+| Tool | Use |
+| --- | --- |
+| `plan_duplicate_consolidation` | Review source keys, metadata conflicts, and child moves. The first key is retained. Optional `trash: true` sends cleared duplicate parents to Zotero trash. |
+| `plan_child_note_cleanup` | Find exact duplicate child notes, optionally by parent keys. Page with `nextStart` when reviewing a stable library. After applying a plan, start a fresh scan at zero, since the result set changes. |
+| `plan_evidence_archive`, `verify_evidence_archive` | Preview reviewed files or verify the stored files, collections, and index against the manifest. |
+| `list_backups`, `inspect_backup`, `plan_backup_recovery` | Inspect MCP maintenance backups and preview a guarded restoration of consolidation or cleanup changes. |
+| `apply_maintenance_plan` | Submit the preview's `planId`, exact `confirmation`, and library alias. |
+
+Consolidation keeps the retained record's populated fields, unions tags and collection memberships, and moves child items after checking versions. Review conflicts before approving. Cleanup excludes linked or conflicting notes and protected evidence. Evidence protection covers the AI-use logs collection hierarchy, recognized evidence markers, and compliance tags. Keep compliance records in that hierarchy or tag them `compliance`. Recovery restores known pre-write states and stops when current metadata differs from the backup. It can recover partial consolidation or cleanup, including trashed records still present in Zotero. Evidence archives can be retried using a fresh review of the same manifest. Backup recovery never removes them.
+
+To stage evidence, create a private directory at `$MNEMOSYNE_MAINTENANCE_DIR/evidence/<manifestId>` where `manifestId` is 32 lowercase hexadecimal digits. Put reviewed UTF-8 `.txt` files beside `manifest.json`, generated with the [evidence CLI](docs/zotero-ai-evidence.md). Supply the ID and the key of the selected library's existing **AI-use logs** root collection. Only stage files the app's approved users may archive. Protect plans and backups as library data.
+
 ## Maintenance CLI
 
 The repository also includes two Python 3.10+ command-line tools for maintaining Zotero group libraries.
@@ -133,8 +162,8 @@ Run the Python test suite with `python3 -m unittest discover -s tests`. Its Zote
 
 ## Scope and limits
 
-- The Java MCP server uses Zotero read access and has no persistent search index.
-- Document extraction supports text-bearing PDF pages, DOCX body paragraphs and tables, and displayed XLSX cell values. OCR, encrypted Office or PDF files, embedded objects, images, Word headers and footnotes, and other attachment formats are outside the current extraction scope.
+- Access defaults to read-only. Approved maintenance may move items to Zotero trash. The server never permanently deletes records or automatically removes compliance evidence.
+- Document extraction supports text-bearing PDF pages, DOCX body paragraphs and tables, displayed XLSX cell values, and UTF-8 text formats. OCR, encrypted Office or PDF files, embedded objects, images, Word headers and footnotes, and other attachment formats are outside the current extraction scope.
 - Each attachment read downloads and parses the file again. Attachment downloads are capped at 25 MiB. Text offsets use UTF-16 units and stop at a 5 million unit offset, with a `truncated` flag if continuation is unavailable.
 - Zotero controls what is synchronized and indexed. Full-text matches can include metadata and may not have a citation page. Duplicate matches are candidates and do not cross scan windows or libraries.
 - One process serves one configured Zotero permission scope. Deploy separate instances where different users need different upstream library access.
@@ -142,4 +171,4 @@ Run the Python test suite with `python3 -m unittest discover -s tests`. Its Zote
 
 ## Development
 
-Run `mvn clean verify` on Java 21. Tests use mock Zotero responses and generate document fixtures in memory. See [architecture and dependency references](docs/architecture.md). Contributions are covered by the existing [MIT license](LICENSE).
+Run `mvn clean verify` on Java 21 and `python3 -m unittest discover -s tests`. Tests use mock Zotero responses and generate document fixtures in memory. See [architecture and dependency references](docs/architecture.md). Contributions are covered by the existing [MIT license](LICENSE).
