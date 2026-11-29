@@ -186,19 +186,25 @@ class LibrariesTest {
     }
 
     @Test
-    void confirmedToolDispatchUsesFreshAuthorizationAndResolvedLibraryPath() throws Exception {
+    void confirmedToolDispatchPreservesAuthorizationAndPassesSocksProxy() throws Exception {
         try {
             org.junit.jupiter.api.Assumptions.assumeTrue(new ProcessBuilder("python3", "--version")
                     .redirectOutput(ProcessBuilder.Redirect.DISCARD).start().waitFor() == 0);
         } catch (java.io.IOException missingPython) {
             org.junit.jupiter.api.Assumptions.abort("Python 3 is unavailable");
         }
-        var config = configure("auto", "", "auto", "read-write");
+        String proxy = "socks5h://127.0.0.1:1080";
+        var config = new Config(Map.of("ZOTERO_USER_ID", "auto", "ZOTERO_API_KEY", KEY,
+                "MNEMOSYNE_ACCESS_MODE", "read-write", "MNEMOSYNE_WRITE_LIBRARIES", "auto",
+                "MNEMOSYNE_PROXY", proxy, "MNEMOSYNE_MAINTENANCE_DIR", temp.toString(),
+                "MNEMOSYNE_MAINTENANCE_SCRIPT", temp.resolve("worker.py").toString()));
         // Echo only the authorization fields to assert the worker contract without invoking any Zotero writes.
         Files.writeString(config.maintenanceScript, """
-                import json, sys
+                import json, os, sys
                 request = json.load(sys.stdin)
-                print(json.dumps({field: request[field] for field in ('allowWrite', 'library', 'args')}))
+                output = {field: request[field] for field in ('allowWrite', 'library', 'args')}
+                output['proxy'] = os.environ.get('MNEMOSYNE_PROXY')
+                print(json.dumps(output))
                 """);
         var tools = new ResearchTools(mock(request -> identity(USER_GRANT)), config);
         var result = call(tools, "apply_maintenance_plan",
@@ -207,6 +213,7 @@ class LibrariesTest {
         var body = Zotero.JSON.readTree(((TextContent) result.content().getFirst()).text());
         assertTrue(body.path("allowWrite").asBoolean());
         assertEquals("/users/42", body.path("library").asText());
+        assertEquals(proxy, body.path("proxy").asText());
         assertEquals("APPLY NOTE", body.path("args").path("confirmation").asText());
     }
 

@@ -144,7 +144,7 @@ class PlanTests(unittest.TestCase):
         self.write_plan(b"All tests passed.\n")
         with (patch.object(sys, "argv", ["evidence", "archive", str(self.manifest)]),
               patch.object(maintenance, "masked_key") as auth,
-              patch.object(maintenance, "urlopen") as network,
+              patch.object(maintenance.transport, "urlopen") as network,
               redirect_stdout(io.StringIO()) as output):
             archive.main()
         self.assertIn("Maintenance Evidence", output.getvalue())
@@ -159,7 +159,7 @@ class PlanTests(unittest.TestCase):
         for supplied, error in (("wrong", SystemExit), (digest, RuntimeError)):
             with (patch.object(sys, "argv", ["evidence", "archive", str(self.manifest), "--apply", supplied]),
                   patch("builtins.input", return_value="no"),
-                  patch.object(maintenance, "urlopen") as network,
+                  patch.object(maintenance.transport, "urlopen") as network,
                   redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()), self.assertRaises(error)):
                 archive.main()
             network.assert_not_called()
@@ -253,7 +253,7 @@ class UploadTests(unittest.TestCase):
                                    "prefix": "START", "suffix": "END", "uploadKey": "test-upload-key"}))
 
     def run_archive(self):
-        with (patch.object(maintenance, "urlopen", side_effect=self.urlopen),
+        with (patch.object(maintenance.transport, "urlopen", side_effect=self.urlopen),
               patch.object(archive, "storage_post") as upload,
               redirect_stdout(io.StringIO())):
             self.archive.archive([self.evidence], archive.preview([self.evidence])["plan_sha256"])
@@ -263,7 +263,7 @@ class UploadTests(unittest.TestCase):
         self.fail_registration = True
         uploaded = self.run_archive()
         uploaded.assert_called_once_with("https://storage.zotero.org/upload", "multipart/form-data",
-                                         b"STARTReviewed test evidence\nEND", 30)
+                                         b"STARTReviewed test evidence\nEND", 30, self.api.transport)
         items = self.records["items"]
         attachment = next(r for r in items.values() if r["itemType"] == "attachment")
         note = next(r for r in items.values() if r["itemType"] == "note")
@@ -279,7 +279,7 @@ class UploadTests(unittest.TestCase):
 
     def test_independent_verification_cannot_create_or_repair_records(self):
         digest = archive.preview([self.evidence])["plan_sha256"]
-        with (patch.object(maintenance, "urlopen", side_effect=self.urlopen),
+        with (patch.object(maintenance.transport, "urlopen", side_effect=self.urlopen),
               redirect_stdout(io.StringIO())):
             with self.assertRaisesRegex(RuntimeError, "did not verify"):
                 self.archive.archive([self.evidence], digest, verify_only=True)
@@ -303,7 +303,7 @@ class UploadTests(unittest.TestCase):
     def test_destination_safety_rejects_unexpected_storage_host(self):
         for url in ("http://storage.zotero.org/file", "https://example.com/file",
                     "https://name@storage.zotero.org/file"):
-            with self.subTest(url=url), patch.object(archive, "build_opener") as opener:
+            with self.subTest(url=url), patch.object(self.api.transport, "open") as opener:
                 with self.assertRaisesRegex(ValueError, "storage URL"):
-                    archive.storage_post(url, "text/plain", b"reviewed", 30)
+                    archive.storage_post(url, "text/plain", b"reviewed", 30, self.api.transport)
                 opener.assert_not_called()

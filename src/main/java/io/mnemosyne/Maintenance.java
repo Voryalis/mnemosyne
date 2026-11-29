@@ -22,9 +22,6 @@ final class Maintenance {
         if (config.maintenanceDir == null || config.maintenanceScript == null) {
             throw new IllegalArgumentException("Configure the maintenance directory and script to use this tool");
         }
-        if (config.proxySetting.startsWith("socks")) {
-            throw new IllegalArgumentException("Maintenance tools require a direct connection or an HTTP proxy");
-        }
         byte[] request = Zotero.JSON.writeValueAsBytes(Map.of("operation", operation,
                 "library", library, "args", args, "state", config.maintenanceDir.toString(),
                 "allowWrite", allowWrite));
@@ -32,9 +29,9 @@ final class Maintenance {
         var builder = new ProcessBuilder("python3", "-IB", config.maintenanceScript.toString())
                 .redirectError(ProcessBuilder.Redirect.DISCARD);
         var env = builder.environment();
-        env.keySet().retainAll(java.util.Set.of("PATH", "LANG", "LC_ALL", "TZ"));
+        env.keySet().retainAll(java.util.Set.of("PATH", "LANG", "LC_ALL", "TZ", "SSL_CERT_FILE", "SSL_CERT_DIR"));
         env.put("ZOTERO_API_KEY", config.zoteroKey);
-        if (!config.proxySetting.isBlank()) env.put("https_proxy", config.proxySetting);
+        if (!config.proxySetting.isBlank()) env.put("MNEMOSYNE_PROXY", config.proxySetting);
         var process = builder.start();
         var reader = new FutureTask<>(() -> process.getInputStream().readNBytes(MAX_OUTPUT + 1));
         Thread.ofVirtual().start(reader);

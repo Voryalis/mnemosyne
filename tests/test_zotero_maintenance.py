@@ -39,6 +39,7 @@ import termios
 from unittest.mock import patch
 
 fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+sys.path.insert(0, "scripts")
 
 def mock_urlopen(request, *, timeout):
     assert request.get_method() == "GET", "Writes are forbidden in this test"
@@ -163,7 +164,7 @@ class MaintenanceTests(unittest.TestCase):
     def test_api_patch_uses_version_and_verifies_readback(self):
         api = maintenance.Zotero(42, KEY.decode())
         updated = {"key": "NOTEKEY1", "version": 8, "note": "<p>Updated</p>"}
-        with patch.object(maintenance, "urlopen", side_effect=[
+        with patch.object(maintenance.transport, "urlopen", side_effect=[
             io.BytesIO(), io.BytesIO(json.dumps({"data": updated}).encode()),
         ]) as transport:
             self.assertEqual(api.patch({"key": "NOTEKEY1", "version": 7},
@@ -201,7 +202,7 @@ class RetryTests(unittest.TestCase):
     def test_handshake_timeout_reset_and_5xx_retry_only_reads(self):
         errors = [URLError(ssl.SSLError("_ssl.c:1064: The handshake operation timed out")),
                   ConnectionResetError(), http_error(503)]
-        with patch.object(maintenance, "urlopen", side_effect=[
+        with patch.object(maintenance.transport, "urlopen", side_effect=[
             *errors, response({"data": {"key": "NOTE0001"}}),
         ]) as transport:
             self.assertEqual(self.api.item("NOTE0001"), {"key": "NOTE0001"})
@@ -212,7 +213,7 @@ class RetryTests(unittest.TestCase):
             self.assertTrue(bounds[0] <= call.args[0] <= bounds[1])
 
     def test_retry_after_and_successful_backoff(self):
-        with patch.object(maintenance, "urlopen", side_effect=[
+        with patch.object(maintenance.transport, "urlopen", side_effect=[
             http_error(429, **{"Retry-After": "12"}), response([], Backoff="18"), response([]),
         ]):
             self.api.request("/items")
@@ -230,7 +231,7 @@ class RetryTests(unittest.TestCase):
                                 (http_error(403), 1),
                                 (URLError(ssl.SSLCertVerificationError("certificate")), 1)]:
             with self.subTest(error=error):
-                with patch.object(maintenance, "urlopen", side_effect=error) as transport:
+                with patch.object(maintenance.transport, "urlopen", side_effect=error) as transport:
                     with self.assertRaises(type(error)):
                         self.api.item("NOTE0001")
                 self.assertEqual(transport.call_count, requests)
@@ -240,7 +241,7 @@ class RetryTests(unittest.TestCase):
         changes = {"note": "<p>Updated</p>"}
         updated = old | changes | {"version": 4}
         for readback in (updated, old, updated | {"tags": [{"tag": "Changed concurrently"}]}):
-            with self.subTest(readback=readback), patch.object(maintenance, "urlopen", side_effect=[
+            with self.subTest(readback=readback), patch.object(maintenance.transport, "urlopen", side_effect=[
                 TimeoutError(), response({"data": readback}),
             ]) as transport:
                 if readback == updated:
@@ -322,7 +323,7 @@ class NoteDedupTests(unittest.TestCase):
         argv = ["zotero_maintenance.py", "--group", "42", *options, "deduplicate-notes",
                 *map(str, parent_options)]
         with (patch.object(sys, "argv", argv), patch.dict(os.environ, {"ZOTERO_API_KEY": KEY.decode()}),
-              patch.object(maintenance, "urlopen", side_effect=self.urlopen),
+              patch.object(maintenance.transport, "urlopen", side_effect=self.urlopen),
               patch("builtins.input", return_value=confirm),
               redirect_stdout(stdout), redirect_stderr(stderr)):
             maintenance.main()
