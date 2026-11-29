@@ -10,7 +10,7 @@
 [![Maven verification](https://github.com/Voryalis/mnemosyne/actions/workflows/maven.yml/badge.svg)](https://github.com/Voryalis/mnemosyne/actions/workflows/maven.yml)
 [![MIT](https://img.shields.io/badge/License-MIT-82633c)](LICENSE)
 
-[Installation](#installation) · [Research tools](#research-tools) · [ChatGPT](#chatgpt) · [Architecture](docs/architecture.md)
+[Installation](#installation) · [Research tools](#research-tools) · [Maintenance CLI](#maintenance-cli) · [ChatGPT](#chatgpt) · [Architecture](docs/architecture.md)
 
 </div>
 
@@ -122,9 +122,18 @@ A local MCP client can connect directly. **ChatGPT needs a reachable HTTPS MCP U
 | Empty PDF page | The page may contain only images. Use an OCRed copy in Zotero, or query the synced index if present. |
 | Zotero asks you to back off | Retry later. The process honors Zotero's `Backoff` and `Retry-After` headers. |
 
+## Maintenance CLI
+
+The repository also includes two Python 3.10+ command-line tools for maintaining Zotero group libraries.
+
+- `scripts/zotero_maintenance.py` previews bibliographic consolidation, note updates, and exact duplicate child-note cleanup. Applying a maintenance plan requires explicit confirmation and a private backup. Cleanup moves eligible notes to Zotero trash and can resume from its backup. [Maintenance guide](docs/zotero-maintenance.md)
+- `scripts/zotero_ai_evidence.py` prepares and redacts drafts from reviewed AI interaction records, hashes approved text into a manifest, and archives the reviewed manifest after confirmation. It checks the SHA-256 of the downloaded files. [Evidence archive guide](docs/zotero-ai-evidence.md)
+
+Run the Python test suite with `python3 -m unittest discover -s tests`. Its Zotero requests are mocked.
+
 ## Scope and limits
 
-- Zotero reads only. There is no write, upload, delete, merge, or persistent search index.
+- The Java MCP server uses Zotero read access and has no persistent search index.
 - Document extraction supports text-bearing PDF pages, DOCX body paragraphs and tables, and displayed XLSX cell values. OCR, encrypted Office or PDF files, embedded objects, images, Word headers and footnotes, and other attachment formats are outside the current extraction scope.
 - Each attachment read downloads and parses the file again. Attachment downloads are capped at 25 MiB. Text offsets use UTF-16 units and stop at a 5 million unit offset, with a `truncated` flag if continuation is unavailable.
 - Zotero controls what is synchronized and indexed. Full-text matches can include metadata and may not have a citation page. Duplicate matches are candidates and do not cross scan windows or libraries.
