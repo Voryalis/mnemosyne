@@ -3,6 +3,8 @@ package io.mnemosyne;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.Writer;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -34,7 +36,11 @@ final class Documents {
         if (PDF.equals(mime) || lower.endsWith(".pdf")) return PDF;
         if (DOCX.equals(mime) || lower.endsWith(".docx")) return DOCX;
         if (XLSX.equals(mime) || lower.endsWith(".xlsx")) return XLSX;
-        throw new IOException("Supported attachment types are PDF, DOCX and XLSX");
+        String mediaType = mime.split(";", 2)[0].strip().toLowerCase(Locale.ROOT);
+        if (java.util.Set.of("text/plain", "text/markdown", "text/csv", "application/json",
+                "application/x-bibtex", "text/x-bibtex").contains(mediaType)
+                || lower.matches(".*\\.(txt|md|markdown|json|csv|bib|bibtex)$")) return "utf8";
+        throw new IllegalArgumentException("Supported formats are PDF, DOCX, XLSX, TXT, Markdown, JSON, CSV and BibTeX");
     }
 
     static Map<String, Object> extract(byte[] bytes, String type, int page, int offset, int limit) throws IOException {
@@ -42,6 +48,10 @@ final class Documents {
         var locations = new LinkedHashMap<String, Object>();
         try {
             switch (type) {
+                case "utf8" -> {
+                    String decoded = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
+                    capture.write(decoded.startsWith("\uFEFF") ? decoded.substring(1) : decoded);
+                }
                 case PDF -> {
                     try (var pdf = Loader.loadPDF(bytes)) {
                         if (page > pdf.getNumberOfPages()) {

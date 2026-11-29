@@ -66,9 +66,11 @@ def header_delay(value):
 
 
 class Zotero:
-    def __init__(self, group, token, *, timeout=30, max_retries=4):
+    def __init__(self, group, token, *, timeout=30, max_retries=4, personal=False):
         self.group = group
-        self.base = f"https://api.zotero.org/groups/{group}"
+        self.personal = personal
+        kind = "users" if personal else "groups"
+        self.base = f"https://api.zotero.org/{kind}/{group}"
         self.token = token
         self.timeout = timeout
         self.max_retries = max_retries
@@ -372,13 +374,17 @@ def already_trashed(original, current):
             and comparable_metadata(current) == comparable_metadata(original))
 
 
-def protected_note_keys(records, group):
+def protected_note_keys(records, group, *, personal=False, ignore_parent_of=()):
     """Find item references within the visible library, including its trash."""
-    item_uri = re.compile(rf"/groups/{group}/(?:[^/\s]+/)?items/([A-Z0-9]{{8}})(?![A-Za-z0-9])")
+    kind = "users" if personal else "groups"
+    uri_prefix = rf"/{kind}/{group}/(?:[^/\s]+/)?items/"
+    if personal:
+        uri_prefix += r"|zotero://select/library/items/|/users/local/[^/\s]+/items/"
+    item_uri = re.compile(rf"(?:{uri_prefix})([A-Z0-9]{{8}})(?![A-Za-z0-9])")
     referenced = set()
     for record in records.values():
         parent = record.get("parentItem")
-        if parent:
+        if parent and record["key"] not in ignore_parent_of:
             referenced.add(parent)
         for targets in (record.get("relations") or {}).values():
             for url in targets if isinstance(targets, list) else [targets]:
@@ -398,17 +404,18 @@ def note_conflict(family, protected):
     return None
 
 
-def plan_note_dedup(api, parents):
+def plan_note_dedup(api, parents, *, records=None, excluded=()):
     progress("Discovering child-note duplicates.")
-    records, _ = api.library_items()
+    if records is None:
+        records, _ = api.library_items()
     for parent in parents:
         if not bibliographic_parent(records.get(parent)):
             raise ValueError(f"Expected an active top-level reference for {parent}")
     families = note_families(records, set(parents))
-    protected = protected_note_keys(records, api.group)
+    protected = protected_note_keys(records, api.group, personal=getattr(api, "personal", False))
     groups = []
     for (parent, _), family in families.items():
-        if len(family) < 2:
+        if len(family) < 2 or parent in excluded or any(record["key"] in excluded for record in family):
             continue
         conflict = note_conflict(family, protected)
         if conflict:
@@ -453,7 +460,7 @@ def validate_note_plan(api, groups, *, resuming):
     progress(f"Validating {len(groups)} duplicate-note groups against current Zotero state.")
     records, version = api.library_items()
     families = note_families(records)
-    protected = protected_note_keys(records, api.group)
+    protected = protected_note_keys(records, api.group, personal=getattr(api, "personal", False))
     pending = []
     for group in groups:
         retained = group["retained"]

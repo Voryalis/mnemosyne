@@ -170,6 +170,62 @@ class ZoteroIntegrationTest {
         assertTrue(bibtexQuery.get().contains("itemKey=TESTBOOK"));
     }
 
+    @Test
+    void listsStandaloneItemsAndAllCollectionTypesWithPagination() {
+        var query = new AtomicReference<String>();
+        for (String path : new String[]{"/users/42/items/top", "/users/42/collections/COLLECT1/items"}) {
+            server.createContext(path, request -> {
+                query.set(request.getRequestURI().toString());
+                request.getResponseHeaders().set("Total-Results", "8");
+                respond(request, 200, "[" + BOOK + "]");
+            });
+        }
+        var tools = new ResearchTools(new Zotero(base, "", Proxy.NO_PROXY), Map.of("personal", "/users/42"));
+        var page = Zotero.JSON.readTree(call(tools, "list_attachments", Map.of("start", 2, "limit", 1)));
+        assertEquals(3, page.path("nextStart").asInt());
+        assertTrue(query.get().contains("/items/top?itemType=attachment"));
+        call(tools, "list_standalone_notes", Map.of());
+        assertTrue(query.get().contains("/items/top?itemType=note"));
+        call(tools, "list_items", Map.of("collection", "COLLECT1", "itemType", "annotation"));
+        assertTrue(query.get().contains("/collections/COLLECT1/items?itemType=annotation"));
+    }
+
+    @Test
+    void downloadsAndIndependentlyVerifiesAttachmentAndBlocksExposedCredentials() {
+        var content = new AtomicReference<>("hello");
+        var downloads = new AtomicInteger();
+        server.createContext("/users/42/items/TESTFILE", request -> respond(request, 200, """
+                {"key":"TESTFILE","data":{"itemType":"attachment","filename":"data.json",
+                "linkMode":"imported_file","contentType":"application/json"}}
+                """));
+        server.createContext("/users/42/items/TESTFILE/file", request -> {
+            downloads.incrementAndGet();
+            respond(request, 200, content.get());
+        });
+        var tools = new ResearchTools(new Zotero(base, "mock-key", Proxy.NO_PROXY), Map.of("personal", "/users/42"));
+        var first = Zotero.JSON.readTree(call(tools, "download_attachment",
+                Map.of("key", "TESTFILE", "chars", 2)));
+        assertEquals("aGU=", first.path("base64").asText());
+        assertEquals(2, first.path("nextOffset").asInt());
+        String digest = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
+        assertEquals(digest, first.path("sha256").asText());
+        var verified = Zotero.JSON.readTree(call(tools, "verify_attachment",
+                Map.of("key", "TESTFILE", "expectedSha256", digest)));
+        assertTrue(verified.path("verified").asBoolean());
+        assertEquals(2, downloads.get());
+        content.set("changed");
+        var next = Zotero.JSON.readTree(call(tools, "download_attachment",
+                Map.of("key", "TESTFILE", "offset", 2, "expectedSha256", digest)));
+        assertFalse(next.path("verified").asBoolean());
+        assertFalse(next.has("base64"));
+        content.set("contains mock-key");
+        var spec = tools.specifications().stream().filter(tool -> tool.tool().name().equals("download_attachment"))
+                .findFirst().orElseThrow();
+        var result = spec.callHandler().apply(null, new CallToolRequest("download_attachment", Map.of("key", "TESTFILE")));
+        assertTrue(result.isError());
+        assertFalse(result.content().toString().contains("mock-key"));
+    }
+
     private static String call(ResearchTools tools, String name, Map<String, Object> args) {
         var spec = tools.specifications().stream().filter(tool -> tool.tool().name().equals(name)).findFirst().orElseThrow();
         var result = spec.callHandler().apply(null, new CallToolRequest(name, args));

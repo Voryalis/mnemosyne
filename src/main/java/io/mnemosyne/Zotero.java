@@ -42,6 +42,8 @@ final class Zotero {
                 .connectTimeout(Duration.ofSeconds(8)).callTimeout(Duration.ofSeconds(25)).build();
     }
 
+    String secret() { return key; }
+
     record Page(JsonNode items, Integer nextStart, Integer total) {}
 
     Page page(String path, Map<String, String> query, int start, int limit) throws IOException, InterruptedException {

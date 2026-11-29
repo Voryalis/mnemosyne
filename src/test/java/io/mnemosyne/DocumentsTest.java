@@ -75,4 +75,13 @@ class DocumentsTest {
         assertEquals("𐐀", second.get("text"));
         assertEquals(3, second.get("nextOffset"));
     }
+    @Test
+    void readsSupportedUtf8TextAttachmentsWithoutChangingTheirContent() throws Exception {
+        var bytes = "\uFEFFα,b\n1,2".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        for (String filename : new String[]{"data.txt", "data.md", "data.json", "data.csv", "data.bib"}) {
+            var chunk = Documents.extract(bytes, Documents.type("application/octet-stream", filename), 1, 0, 3);
+            assertEquals("α,b", chunk.get("text"));
+            assertEquals(3, chunk.get("nextOffset"));
+        }
+    }
 }

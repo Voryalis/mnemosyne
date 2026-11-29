@@ -277,6 +277,23 @@ class UploadTests(unittest.TestCase):
         self.run_archive().assert_not_called()
         self.assertEqual(count, len(self.posts))
 
+    def test_independent_verification_cannot_create_or_repair_records(self):
+        digest = archive.preview([self.evidence])["plan_sha256"]
+        with (patch.object(maintenance, "urlopen", side_effect=self.urlopen),
+              redirect_stdout(io.StringIO())):
+            with self.assertRaisesRegex(RuntimeError, "did not verify"):
+                self.archive.archive([self.evidence], digest, verify_only=True)
+            self.assertEqual(self.posts, [])
+            self.run_archive()
+            writes = list(self.posts)
+            verified = self.archive.archive([self.evidence], digest, verify_only=True)
+            self.assertEqual(verified["items"][0]["sha256"], self.evidence.digest)
+            self.assertEqual(self.posts, writes)
+            self.corrupt_download = True
+            with self.assertRaisesRegex(RuntimeError, "bytes did not verify"):
+                self.archive.archive([self.evidence], digest, verify_only=True)
+            self.assertEqual(self.posts, writes)
+
     def test_byte_verification_prevents_index_creation(self):
         self.corrupt_download = True
         with self.assertRaisesRegex(RuntimeError, "bytes did not verify"):
