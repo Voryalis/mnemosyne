@@ -129,7 +129,8 @@ final class ResearchTools {
         addMaintenance(tools, "plan_duplicate_consolidation", "Preview consolidation of ordered bibliographic keys; the first key is retained.",
                 Map.of("keys", keys, "trash", Map.of("type", "boolean")), List.of("keys"), false);
         addMaintenance(tools, "plan_child_note_cleanup", "Detect exact duplicate child notes and preview safe, reversible cleanup.",
-                fields(paging, Map.of("parents", keys)), List.of(), false);
+                fields(paging, Map.of("parents", keys, "limit", Map.of("type", "integer", "minimum", 1, "maximum", 50))),
+                List.of(), false);
         addMaintenance(tools, "plan_evidence_archive", "Preview an operator-staged reviewed evidence manifest for a Zotero AI-use logs collection.",
                 Map.of("manifestId", STRING, "root", STRING), List.of("manifestId", "root"), false);
         addMaintenance(tools, "verify_evidence_archive", "Independently verify archived evidence files and their index against the reviewed manifest.",
@@ -151,7 +152,9 @@ final class ResearchTools {
         tools.add(tool(name, description, true, properties, mandatory, write, args -> {
             String alias = required(args, "library");
             var library = libraries.forMaintenance(alias, write);
-            return maintenance.run(name, library.path(), args, library.write());
+            var normalized = new java.util.HashMap<>(args);
+            normalized.put("library", alias);
+            return maintenance.run(name, library.path(), normalized, library.write());
         }));
     }
 

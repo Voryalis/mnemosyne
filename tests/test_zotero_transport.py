@@ -1,5 +1,6 @@
 import contextlib
 import http.server
+import json
 import os
 from pathlib import Path
 import select
@@ -17,6 +18,7 @@ from urllib.error import HTTPError, URLError
 
 from scripts import zotero_ai_evidence as evidence
 from scripts import zotero_maintenance as maintenance
+from scripts import zotero_mcp as mcp
 from scripts import zotero_transport as transport
 
 
@@ -74,7 +76,14 @@ class ZoteroFixture(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         self.server.requests.append(("GET", self.headers["Host"], self.path, self.headers["Zotero-API-Key"]))
-        if self.path.endswith("/file"):
+        if self.path in self.server.pages:
+            body, headers = self.server.pages[self.path]
+            self.send_response(200)
+            for name, value in headers.items():
+                self.send_header(name, value)
+            self.end_headers()
+            self.wfile.write(body)
+        elif self.path.endswith("/file"):
             self.send_response(302)
             self.send_header("Location", "https://storage.zotero.org/download")
             self.end_headers()
@@ -143,6 +152,7 @@ class ProxyIntegrationTests(unittest.TestCase):
         httpd.socket = self.tls.wrap_socket(httpd.socket, server_side=True)
         httpd.requests, httpd.uploads = [], []
         httpd.throttled = False
+        httpd.pages = {}
         proxy = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Tunnel)
         proxy.destination = httpd.server_address
         proxy.destinations = []
@@ -219,6 +229,41 @@ class ProxyIntegrationTests(unittest.TestCase):
                 self.assertIsInstance(timeout.exception.reason, TimeoutError)
             finally:
                 release.set()
+
+    def test_cleanup_reads_paginated_api_data_through_socks_and_reports_bad_headers(self):
+        try:
+            import socks  # noqa: F401
+        except ImportError:
+            self.skipTest("Install requirements-socks.txt")
+        with self.fixture() as (origin, proxy), tempfile.TemporaryDirectory() as state, patch.dict(
+            os.environ, {"MNEMOSYNE_PROXY": f"socks5h://127.0.0.1:{proxy.server_address[1]}",
+                         "SSL_CERT_FILE": str(self.cert)}, clear=True
+        ):
+            request = {"operation": "plan_child_note_cleanup", "library": "/groups/42",
+                       "args": {"library": "group:42"}, "state": state, "allowWrite": False}
+            prefix = "/groups/42/items?includeTrashed=1&limit=100&start="
+            parent = {"data": {"key": "PARENT01", "itemType": "book", "version": 1}}
+            child = {"key": "CHILD001", "itemType": "note", "version": 2, "parentItem": "PARENT01", "note": "fixture"}
+            rows = [{"data": child}, {"data": child | {"key": "CHILD002"}}]
+            headers = {"Total-Results": "3", "Last-Modified-Version": "2"}
+            origin.pages = {
+                prefix + "0": (json.dumps([parent]).encode(), headers),
+                prefix + "1": (json.dumps(rows).encode(), headers),
+                "/groups/42/collections?limit=100&start=0": (b"[]", {"Total-Results": "0"}),
+            }
+            plan = mcp.run(request, "synthetic-key")
+            self.assertEqual(["CHILD002"], plan["groups"][0]["trash"])
+            self.assertEqual(["GET"] * 3, [record[0] for record in origin.requests])
+            self.assertEqual([("api.zotero.org", 443)] * 3, proxy.destinations)
+
+            origin.pages[prefix + "1"] = (json.dumps(rows).encode(), {"Total-Results": "3"})
+            with self.assertRaises(mcp.PhaseFailure) as failed:
+                mcp.run(request, "synthetic-key")
+            report = mcp.diagnostic(failed.exception)
+            self.assertEqual({"phase": "scan_items", "code": "pagination_headers"}, report["diagnostic"])
+            self.assertIn("page start 1", report["error"])
+            self.assertNotIn("CHILD", report["error"])
+            self.assertNotIn("synthetic-key", report["error"])
 
     def test_http_connect_and_direct_connections_work_without_socks_dependency(self):
         with self.fixture() as (origin, proxy), patch.dict(os.environ, {"SSL_CERT_FILE": str(self.cert)}, clear=True), patch.dict(

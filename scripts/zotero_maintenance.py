@@ -29,6 +29,17 @@ else:
 KEY = re.compile(r"^[A-Z0-9]{8}$")
 
 
+class PaginationError(RuntimeError):
+    def __init__(self, code, message, start):
+        super().__init__(message)
+        self.code = code
+        self.start = start
+
+
+class InvalidParentError(ValueError):
+    pass
+
+
 def progress(message):
     print(message, file=sys.stderr, flush=True)
 
@@ -145,17 +156,39 @@ class Zotero:
                 version = int(headers["Last-Modified-Version"])
                 count = int(headers["Total-Results"])
             except (KeyError, TypeError, ValueError) as error:
-                raise RuntimeError("Zotero did not return pagination/version headers") from error
+                raise PaginationError("pagination_headers",
+                                      "Zotero did not return valid pagination/version headers", start) from error
+            if version < 0 or count < 0:
+                raise PaginationError("pagination_headers", "Zotero returned invalid pagination/version headers", start)
             if snapshot_version is None:
                 snapshot_version, total = version, count
-            if version != snapshot_version or count != total or count < 0:
-                raise RuntimeError("Library changed during discovery; rerun the scan")
+            if version != snapshot_version or count != total:
+                raise PaginationError("library_changed", "Library changed during discovery; rerun the scan", start)
+            if not isinstance(page, list) or len(page) > 100:
+                raise PaginationError("page_shape", "Zotero returned an invalid item page", start)
             for entry in page:
-                record = entry["data"]
-                records[record["key"]] = record
-            if len(records) != start + len(page) or len(records) > total or (
-                    not page and len(records) < total):
-                raise RuntimeError("Zotero returned inconsistent item pages; rerun the scan")
+                record = entry.get("data") if isinstance(entry, dict) else None
+                key = record.get("key") if isinstance(record, dict) else None
+                if (not isinstance(key, str) or not KEY.fullmatch(key) or type(record.get("version")) is not int
+                        or not isinstance(record.get("itemType"), str)):
+                    raise PaginationError("record_shape", "Zotero returned an invalid item record", start)
+                tags = record.get("tags", [])
+                collections = record.get("collections", [])
+                note = record.get("note")
+                parent = record.get("parentItem")
+                relations = record.get("relations") or {}
+                if (not isinstance(tags, list) or any(not isinstance(tag, dict)
+                        or not isinstance(tag.get("tag", ""), str) for tag in tags)
+                        or not isinstance(collections, list) or any(not isinstance(c, str) for c in collections)
+                        or (note is not None and not isinstance(note, str))
+                        or (parent not in (None, False) and not isinstance(parent, str))
+                        or not isinstance(relations, dict)):
+                    raise PaginationError("record_shape", "Zotero returned invalid item metadata", start)
+                if key in records:
+                    raise PaginationError("pagination_inconsistent", "Zotero returned duplicate item keys; rerun the scan", start)
+                records[key] = record
+            if len(records) > total or (not page and len(records) < total):
+                raise PaginationError("pagination_inconsistent", "Zotero returned inconsistent item pages; rerun the scan", start)
             progress(f"Scanned {len(records)}/{total} Zotero items.")
         return records, snapshot_version
 
@@ -416,7 +449,7 @@ def plan_note_dedup(api, parents, *, records=None, excluded=()):
         records, _ = api.library_items()
     for parent in parents:
         if not bibliographic_parent(records.get(parent)):
-            raise ValueError(f"Expected an active top-level reference for {parent}")
+            raise InvalidParentError(f"Expected an active top-level reference for {parent}")
     families = note_families(records, set(parents))
     protected = protected_note_keys(records, api.group, personal=getattr(api, "personal", False))
     groups = []
