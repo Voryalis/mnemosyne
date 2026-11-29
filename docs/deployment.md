@@ -45,3 +45,18 @@ Set `ZOTERO_USER_ID=auto` to identify the key owner and `ZOTERO_GROUP_IDS=auto` 
 The server refreshes discovery about every five minutes. An operator can request an immediate refresh through `refresh_libraries`. If Zotero rejects the credentials or a refresh fails, automatically discovered routes become unavailable until a successful refresh. Explicit routes remain configured and are subject to Zotero’s checks. Each apply checks fresh permissions even if the listing is cached.
 
 Set `MNEMOSYNE_WRITE_LIBRARIES=auto` together with `MNEMOSYNE_ACCESS_MODE=read-write` only when the app’s authorized users can write to all exposed writable libraries, including future groups. To restrict the app to a fixed write scope, use an explicit alias allowlist with automatic read discovery. For deployment checks, use a read-only key or a mocked Zotero upstream and verify the flags returned by `refresh_libraries`.
+
+
+## Deploying the maintenance worker with SOCKS5
+
+1. As the service account, create a Python 3.10+ virtual environment and install the optional SOCKS dependency from the checkout.
+
+   ```sh
+   python3 -m venv /path/to/mnemosyne-venv
+   /path/to/mnemosyne-venv/bin/python -m pip install -r requirements-socks.txt
+   /path/to/mnemosyne-venv/bin/python3 -I -c 'import socks'
+   ```
+
+2. Put the virtual environment's `bin` directory first on the MNEMOSYNE service's `PATH`. The JVM launches `python3 -IB`, so packages must be installed in that interpreter's environment. Set `MNEMOSYNE_PROXY=socks5h://127.0.0.1:1080` or use the equivalent `socks5://` scheme. The proxy endpoint must be reachable from the service. Zotero API and storage hostnames are resolved by the proxy. For HTTP CONNECT or direct HTTPS, PySocks is optional.
+3. Run `mvn clean verify` and deploy the new `target/mnemosyne.jar` and the matching `scripts/` directory together. Keep the existing maintenance directory, library and write settings. If your deployment uses a custom CA, provide it to the Java trust store and configure Python through `SSL_CERT_FILE` or `SSL_CERT_DIR` as appropriate. Both clients verify the destination certificate and hostname.
+4. Restart MNEMOSYNE. If the tunnel launches or supervises the server, restart it as well. From ChatGPT, check `refresh_libraries` and run a read-only maintenance operation such as `plan_child_note_cleanup` for a known parent. Leave the resulting plan unapplied during verification.

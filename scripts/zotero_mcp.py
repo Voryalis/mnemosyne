@@ -456,7 +456,7 @@ def main():
 if __name__ == "__main__":
     try:
         response = main()
-    except RequestError as error:
+    except (RequestError, maintenance.transport.ProxyConfigurationError) as error:
         response = {"error": str(error)}
     except FileNotFoundError:
         response = {"error": "Maintenance snapshot or staged manifest was not found"}

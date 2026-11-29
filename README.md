@@ -152,7 +152,7 @@ A local MCP client can connect directly. **ChatGPT needs a reachable HTTPS MCP U
 | Search misses text visible in Zotero | Check index synchronization and try a shorter search phrase. Zotero's `everything` mode also matches metadata. |
 | HTTP endpoint returns 401, 403, or 421 | Confirm the service bearer token, the loopback upstream Host, and absence of browser Origin headers on the gateway-to-server request. |
 | ChatGPT cannot discover or authenticate the app | Confirm publicly reachable HTTPS, the OAuth discovery challenge, token audience, redirect registration and workspace settings. |
-| Proxy or TLS fails | Check the proxy scheme and endpoint. Install the applicable root CA in a trusted Java trust store and retain hostname and certificate checks. |
+| Proxy or TLS fails | Check the proxy scheme and endpoint. Install the applicable root CA for Java and Python. The Python worker supports `SSL_CERT_FILE` or `SSL_CERT_DIR` in the service environment. |
 | Empty PDF page | The page may contain only images. Use an OCRed copy in Zotero, or query the synced index if present. |
 | Zotero asks you to back off | Retry later. The process honors Zotero's `Backoff` and `Retry-After` headers. |
 
@@ -171,7 +171,17 @@ MNEMOSYNE identifies the key owner and pages through that user’s accessible Zo
 
 ## MCP library management
 
-The maintenance tools appear in MCP discovery in both access modes. Configure Python 3.10+ on a POSIX host and set these variables to enable maintenance previews, backup inspection, and evidence verification. The worker uses direct HTTPS or the configured HTTP proxy. Deployments using SOCKS can continue using the research tools through that proxy.
+The maintenance tools appear in MCP discovery in both access modes. Configure Python 3.10+ on a POSIX host and set these variables to enable maintenance previews, backup inspection, and evidence verification. The worker supports direct HTTPS, HTTP CONNECT, and SOCKS5. Both `socks5://` and `socks5h://` resolve Zotero and storage hostnames through the proxy. SOCKS maintenance requires PySocks in the Python installation used by the service. Direct and HTTP proxy connections require only the Python standard library.
+
+For a SOCKS deployment, install the optional dependency in a virtual environment and put its `bin` directory first on the service's `PATH`.
+
+```sh
+python3 -m venv /path/to/mnemosyne-venv
+/path/to/mnemosyne-venv/bin/python -m pip install -r requirements-socks.txt
+/path/to/mnemosyne-venv/bin/python3 -I -c 'import socks'
+```
+
+The same `MNEMOSYNE_PROXY` setting works for the standalone Python CLIs when run with that interpreter. See the [deployment guide](docs/deployment.md#deploying-the-maintenance-worker-with-socks5) for restart and verification steps.
 
 | Environment variable | Purpose |
 | --- | --- |
@@ -223,4 +233,4 @@ Run the Python test suite with `python3 -m unittest discover -s tests`. Its Zote
 
 ## Development
 
-Run `mvn clean verify` on Java 21 and `python3 -m unittest discover -s tests`. Tests use mock Zotero responses and generate document fixtures in memory. See [architecture and dependency references](docs/architecture.md). Contributions are covered by the existing [MIT license](LICENSE).
+Run `mvn clean verify` on Java 21 and `python3 -B -m unittest discover -s tests`. Install `requirements-socks.txt` into the test interpreter and have OpenSSL on `PATH` to run the SOCKS and TLS integration tests. The tests use local fixtures and mocked Zotero responses. See [architecture and dependency references](docs/architecture.md). Contributions are covered by the existing [MIT license](LICENSE).

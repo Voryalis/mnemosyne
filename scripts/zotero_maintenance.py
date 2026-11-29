@@ -19,7 +19,12 @@ from http.client import IncompleteRead
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
-from urllib.request import Request, urlopen
+from urllib.request import Request
+
+if __package__:
+    from . import zotero_transport as transport
+else:
+    import zotero_transport as transport
 
 KEY = re.compile(r"^[A-Z0-9]{8}$")
 
@@ -75,6 +80,7 @@ class Zotero:
         self.timeout = timeout
         self.max_retries = max_retries
         self.not_before = 0
+        self.transport = transport.Transport()
 
     def observe_backoff(self, headers):
         if headers:
@@ -104,7 +110,7 @@ class Zotero:
             if delay > 0:
                 time.sleep(delay)
             try:
-                with urlopen(request, timeout=self.timeout) as response:
+                with self.transport.open(request, timeout=self.timeout) as response:
                     response_headers = getattr(response, "headers", {})
                     self.observe_backoff(response_headers)
                     raw = (response.read() if max_response_bytes is None

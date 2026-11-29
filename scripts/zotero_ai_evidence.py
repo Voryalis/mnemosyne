@@ -17,7 +17,7 @@ from http.client import IncompleteRead
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import Request
 
 if __package__:
     from . import zotero_maintenance as maintenance
@@ -353,12 +353,7 @@ def zotero_key(namespace):
     return "".join(alphabet[(number >> (index * 5)) & 31] for index in range(8))
 
 
-class NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
-def storage_post(url, content_type, data, timeout):
+def storage_post(url, content_type, data, timeout, transport):
     target = urlsplit(url)
     host = target.hostname or ""
     if (target.scheme != "https" or target.username is not None or target.password is not None
@@ -366,7 +361,7 @@ def storage_post(url, content_type, data, timeout):
             or not (host == "zotero.org" or host.endswith((".zotero.org", ".amazonaws.com")))):
         raise ValueError("Unexpected Zotero upload storage URL")
     request = Request(url, data, {"Content-Type": content_type}, method="POST")
-    with build_opener(NoRedirect()).open(request, timeout=timeout) as response:
+    with transport.open(request, timeout=timeout, follow_redirects=False) as response:
         if response.status != 201:
             raise RuntimeError("Zotero storage did not acknowledge the upload")
 
@@ -475,7 +470,7 @@ class EvidenceArchive:
                 if auth.get("exists") != 1:
                     storage_post(auth["url"], auth["contentType"],
                                  auth["prefix"].encode() + item.content + auth["suffix"].encode(),
-                                 self.api.timeout)
+                                 self.api.timeout, self.api.transport)
                     self.file_form(key, {"upload": auth["uploadKey"]})
             except (OSError, IncompleteRead, ValueError, TypeError, KeyError, RuntimeError) as error:
                 # Never repeat a write automatically. A lost registration response
