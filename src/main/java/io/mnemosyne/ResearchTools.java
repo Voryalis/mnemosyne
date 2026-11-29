@@ -26,7 +26,7 @@ final class ResearchTools {
     private static final Map<String, Object> LIBRARY = Map.of("library",
             Map.of("type", "string", "description", "Configured library from list_libraries"));
     private final Zotero zotero;
-    private final Map<String, String> libraries;
+    private final Libraries libraries;
 
     private final Config config;
     private final String secret;
@@ -42,10 +42,25 @@ final class ResearchTools {
 
     private ResearchTools(Zotero zotero, Map<String, String> libraries, Config config) {
         this.zotero = zotero;
-        this.libraries = libraries;
+        this.libraries = new Libraries(config, zotero, java.time.Clock.systemUTC(), libraries);
         this.config = config;
         this.secret = zotero.secret();
         this.maintenance = config == null ? null : new Maintenance(config);
+    }
+
+    void startLibraryRefresh() {
+        libraries.startPeriodicRefresh();
+    }
+
+    private Object libraryListing(boolean refresh) throws InterruptedException {
+        var snapshot = libraries.snapshot(refresh);
+        var details = snapshot.libraries().values().stream()
+                .sorted(java.util.Comparator.comparing(Libraries.Library::alias)).toList();
+        return Map.of("libraries", details.stream().map(Libraries.Library::alias).toList(),
+                "libraryDetails", details,
+                "accessMode", config != null && config.readWrite ? "read-write" : "read-only",
+                "writeLibraries", details.stream().filter(Libraries.Library::write).map(Libraries.Library::alias).toList(),
+                "discoveryStatus", snapshot.status());
     }
 
     List<SyncToolSpecification> specifications() {
@@ -53,11 +68,10 @@ final class ResearchTools {
         Map<String, Object> item = Map.of("key", STRING);
         Map<String, Object> chunks = Map.of("offset", INTEGER, "chars", INTEGER);
         var tools = new ArrayList<>(List.of(
-                tool("list_libraries", "List the configured Zotero libraries.", false, Map.of(), List.of(),
-                        args -> Map.of("libraries", libraries.keySet().stream().sorted().toList(),
-                                "accessMode", config != null && config.readWrite ? "read-write" : "read-only",
-                                "writeLibraries", config != null && config.readWrite
-                                        ? config.writableLibraries.stream().sorted().toList() : List.of())),
+                tool("list_libraries", "List Zotero library aliases, names, IDs and effective read and write permissions.",
+                        false, Map.of(), List.of(), args -> libraryListing(false)),
+                tool("refresh_libraries", "Refresh Zotero library discovery and permission metadata.",
+                        false, Map.of(), List.of(), args -> libraryListing(true)),
                 tool("search", "Search Zotero titles, creators and years. Use returned IDs with fetch.", true,
                         fields(paging, Map.of("query", STRING)), List.of("query"), this::search),
                 tool("fetch", "Fetch a Zotero search result with text and citation metadata.", false,
@@ -136,11 +150,8 @@ final class ResearchTools {
         mandatory.add("library");
         tools.add(tool(name, description, true, properties, mandatory, write, args -> {
             String alias = required(args, "library");
-            if (!libraries.containsKey(alias)) throw new IllegalArgumentException("Unknown configured library");
-            if (write && (!config.readWrite || !config.writableLibraries.contains(alias))) {
-                throw new IllegalArgumentException("Writes are disabled for this library");
-            }
-            return maintenance.run(name, libraries.get(alias), args);
+            var library = libraries.forMaintenance(alias, write);
+            return maintenance.run(name, library.path(), args, library.write());
         }));
     }
 
@@ -157,13 +168,13 @@ final class ResearchTools {
     }
 
     private Object search(Map<String, Object> args) throws IOException, InterruptedException {
-        String library = alias(args);
-        var result = zotero.page(libraries.get(library) + "/items/top",
+        var library = selection(args);
+        var result = zotero.page(library.path() + "/items/top",
                 Map.of("q", required(args, "query"), "itemType", "-attachment || note"),
                 start(args), limit(args));
         var results = new ArrayList<Map<String, String>>();
         for (var item : result.items()) {
-            results.add(Map.of("id", library + "/" + item.path("key").asText(),
+            results.add(Map.of("id", library.alias() + "/" + item.path("key").asText(),
                     "title", title(item), "url", sourceUrl(item)));
         }
         var output = new LinkedHashMap<String, Object>();
@@ -175,10 +186,8 @@ final class ResearchTools {
     private Object fetch(Map<String, Object> args) throws IOException, InterruptedException {
         String id = required(args, "id");
         String[] parts = id.split("/", -1);
-        if (parts.length != 2 || !libraries.containsKey(parts[0])) {
-            throw new IllegalArgumentException("Use an ID returned by search");
-        }
-        String library = libraries.get(parts[0]);
+        if (parts.length != 2) throw new IllegalArgumentException("Use an ID returned by search");
+        String library = select(libraries.forRead(), parts[0]).path();
         var item = zotero.json(library + "/items/" + key(parts[1]));
         String text = Zotero.JSON.writeValueAsString(item.path("data"));
         return Map.of("id", id, "title", title(item), "url", sourceUrl(item),
@@ -388,22 +397,27 @@ final class ResearchTools {
         }
     }
 
-    private String itemPath(Map<String, Object> args) {
+    private String itemPath(Map<String, Object> args) throws InterruptedException {
         return library(args) + "/items/" + key(required(args, "key"));
     }
 
-    private String library(Map<String, Object> args) {
-        return libraries.get(alias(args));
+    private String library(Map<String, Object> args) throws InterruptedException {
+        return selection(args).path();
     }
 
-    private String alias(Map<String, Object> args) {
+    private Libraries.Library selection(Map<String, Object> args) throws InterruptedException {
+        var available = libraries.forRead();
         if (!args.containsKey("library")) {
-            if (libraries.containsKey("personal")) return "personal";
-            if (libraries.size() == 1) return libraries.keySet().iterator().next();
+            if (available.containsKey("personal")) return available.get("personal");
+            if (available.size() == 1) return available.values().iterator().next();
         }
-        String alias = required(args, "library");
-        if (!libraries.containsKey(alias)) throw new IllegalArgumentException("Unknown configured library");
-        return alias;
+        return select(available, required(args, "library"));
+    }
+
+    private static Libraries.Library select(Map<String, Libraries.Library> available, String alias) {
+        var library = available.get(alias);
+        if (library == null) throw new IllegalArgumentException("Unknown or unavailable Zotero library");
+        return library;
     }
 
     private static String key(String value) {

@@ -17,7 +17,7 @@ final class Maintenance {
         this.config = config;
     }
 
-    JsonNode run(String operation, String library, Map<String, Object> args)
+    JsonNode run(String operation, String library, Map<String, Object> args, boolean allowWrite)
             throws IOException, InterruptedException {
         if (config.maintenanceDir == null || config.maintenanceScript == null) {
             throw new IllegalArgumentException("Configure the maintenance directory and script to use this tool");
@@ -27,7 +27,7 @@ final class Maintenance {
         }
         byte[] request = Zotero.JSON.writeValueAsBytes(Map.of("operation", operation,
                 "library", library, "args", args, "state", config.maintenanceDir.toString(),
-                "allowWrite", config.readWrite && config.writableLibraries.contains(args.get("library"))));
+                "allowWrite", allowWrite));
         if (request.length > 32_768) throw new IllegalArgumentException("Maintenance request is too large");
         var builder = new ProcessBuilder("python3", "-IB", config.maintenanceScript.toString())
                 .redirectError(ProcessBuilder.Redirect.DISCARD);

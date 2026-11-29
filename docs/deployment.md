@@ -1,6 +1,6 @@
 # Deploying for ChatGPT
 
-Run MNEMOSYNE under a dedicated account on the same host or network namespace as the gateway. Give the process a Zotero key with read access limited to the libraries your app users can see. Use HTTPS on the gateway with a certificate trusted by ChatGPT. Keep the JVM listener on its built-in loopback address.
+Run MNEMOSYNE under a dedicated account on the same host or network namespace as the gateway. Start with a Zotero key whose read access is limited to the libraries your app users can see. Use HTTPS on the gateway with a certificate trusted by ChatGPT. Keep the JVM listener on its built-in loopback address.
 
 ## Gateway setup
 
@@ -33,6 +33,15 @@ An MCP client handles session headers and initialization notifications for subse
 
 Build with `mvn clean verify` and deploy the new `target/mnemosyne.jar` together with the current `scripts/` directory if maintenance is enabled. Restart MNEMOSYNE and its tunnel or gateway. Keep the public MCP URL and OAuth settings stable where possible.
 
-Connect with an authenticated MCP client and call `tools/list` after initialization. Check that the new research and maintenance tool names appear and that `apply_maintenance_plan` has the destructive annotation. Refresh the custom app's tools in ChatGPT and open a new conversation with the app enabled. If discovery is cached, reconnect the custom app against the current tunnel URL. Confirm discovery with `list_libraries` and a read-only list or verification call. Use a mock library for any write-path validation.
+Connect with an authenticated MCP client and call `tools/list` after initialization. Check that the new research and maintenance tool names appear and that `apply_maintenance_plan` has the destructive annotation. Refresh the custom app's tools in ChatGPT and open a new conversation with the app enabled. If discovery is cached, reconnect the custom app against the current tunnel URL. Confirm discovery with `refresh_libraries`, inspect the returned effective permissions, and make a read-only list or verification call. Use a mock library for any write-path validation.
 
-For write deployments, grant access to the custom app only to users authorized to make changes to every library listed in `MNEMOSYNE_WRITE_LIBRARIES`. The gateway controls access to the process, and the process enforces the library allowlist. Review and apply must use the same private maintenance storage. Retain backups according to your library's recovery policy and preserve the staged manifest for independent evidence verification.
+For write deployments, grant access to the custom app only to users authorized to make changes to every library the deployment can write. The gateway controls access to the process. The process checks its configured write scope, the key’s current Zotero grants, and the selected group’s editing policy. Review and apply must use the same private maintenance storage. Retain backups according to your library's recovery policy and preserve the staged manifest for independent evidence verification.
+
+
+## Deploying with automatic library discovery
+
+Set `ZOTERO_USER_ID=auto` to identify the key owner and `ZOTERO_GROUP_IDS=auto` to discover that user’s accessible groups. Each option can be used independently or paired with explicit IDs. Keep the key in the server environment. Discovery uses the key in the Zotero authentication header and reports only library metadata and effective permissions.
+
+The server refreshes discovery about every five minutes. An operator can request an immediate refresh through `refresh_libraries`. If Zotero rejects the credentials or a refresh fails, automatically discovered routes become unavailable until a successful refresh. Explicit routes remain configured and are subject to Zotero’s checks. Each apply checks fresh permissions even if the listing is cached.
+
+Set `MNEMOSYNE_WRITE_LIBRARIES=auto` together with `MNEMOSYNE_ACCESS_MODE=read-write` only when the app’s authorized users can write to all exposed writable libraries, including future groups. To restrict the app to a fixed write scope, use an explicit alias allowlist with automatic read discovery. For deployment checks, use a read-only key or a mocked Zotero upstream and verify the flags returned by `refresh_libraries`.

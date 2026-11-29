@@ -17,6 +17,7 @@ public final class Main {
         }
         var config = new Config(System.getenv());
         var tools = new ResearchTools(new Zotero(config), config);
+        tools.startLibraryRefresh();
         if (args.length == 1 && args[0].equals("http")) {
             HttpEndpoint.run(config, tools);
         } else {
