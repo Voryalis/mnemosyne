@@ -4,19 +4,47 @@
 
 *Μνημοσύνη · Memory*
 
-**A Zotero research library for your AI assistant**
+**Research memory infrastructure for AI assistants**
+
+Search · Read · Cite · Maintain · Verify
 
 [![Java 21](https://img.shields.io/badge/Java-21-263550)](https://adoptium.net/temurin/releases/?version=21)
 [![Maven verification](https://github.com/Voryalis/mnemosyne/actions/workflows/maven.yml/badge.svg)](https://github.com/Voryalis/mnemosyne/actions/workflows/maven.yml)
 [![MIT](https://img.shields.io/badge/License-MIT-82633c)](LICENSE)
 
-[Installation](#installation) · [Research tools](#research-tools) · [Maintenance CLI](#maintenance-cli) · [ChatGPT](#chatgpt) · [Architecture](docs/architecture.md)
+[Overview](#overview) · [Quick start](#installation) · [Tools](#research-tools) · [ChatGPT](#chatgpt) · [Maintenance](#mcp-library-management) · [Architecture](docs/architecture.md)
 
 </div>
+
+## Overview
 
 In Greek mythology, Mnemosyne personifies memory. This project brings a researcher's accumulated reading into an AI session. Search Zotero for a reference, open an attached paper or note, then cite the original source using its bibliographic record and a page or cell locator.
 
 MNEMOSYNE is a Java MCP server with read-only access by default for personal and group Zotero libraries, including private groups authorized by your Zotero API key. It uses the Zotero Web API v3 and supports local stdio and authenticated Streamable HTTP.
+
+### Capabilities
+
+| Research workflow | Supported functionality |
+| --- | --- |
+| Discover | Personal and group libraries, automatic discovery, permission inspection |
+| Retrieve | Bibliographic metadata, full-text search, notes and document extraction |
+| Cite | Source metadata, BibTeX, physical PDF pages and spreadsheet cell locators |
+| Verify | Chunked attachment retrieval and independent SHA-256 verification |
+| Maintain | Duplicate consolidation, exact child-note cleanup, reviewed plans and backups |
+| Preserve | Reviewed AI-use evidence archives, integrity verification and guarded recovery |
+
+### Architecture
+
+```mermaid
+flowchart LR
+    A[AI assistant] -->|MCP| B[Mnemosyne Java server]
+    B -->|Zotero Web API v3| C[Personal and group libraries]
+    B -->|Reviewed maintenance plans| D[Python maintenance worker]
+    D -->|Authorized operations| C
+    D --> E[Private plans and backups]
+```
+
+Local clients use stdio; remote clients use authenticated Streamable HTTP behind an OAuth-capable gateway. Read-only access is the default. Write operations require explicit authorization, reviewed plans and confirmation.
 
 ## Installation
 
@@ -79,6 +107,8 @@ A running stdio server waits for MCP messages. In an MCP client, configure the c
 For a Linux service, use a dedicated unprivileged account and supply the environment through a secret manager or a service-owned environment file outside the checkout with mode `0600`. Use the launcher or service account's private environment for local clients. Keep private attachments, API keys, and authentication headers out of Git, trace logs, and tool arguments.
 
 ## Research tools
+
+The MCP interface exposes 28 tools: 20 research and inspection tools and 8 maintenance and recovery tools listed in the respective sections below.
 
 | Tool | What it returns |
 | --- | --- |
