@@ -6,11 +6,14 @@ import json
 import os
 import re
 import secrets
+import socket
+import ssl
 import stat
 import sys
 import time
+from http.client import HTTPException
 from pathlib import Path
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 
 if __package__:
     from . import zotero_ai_evidence as evidence
@@ -23,10 +26,75 @@ else:
 ID = re.compile(r"[0-9a-f]{32}")
 MAX_SNAPSHOT_BYTES = 32 * 1024 * 1024
 PLAN_LIFETIME = 30 * 60
+DIAGNOSTICS_VERSION = 1
 
 
 class RequestError(ValueError):
     """A fixed or validated message that is safe to send to the MCP client."""
+
+
+class PhaseFailure(Exception):
+    def __init__(self, phase, cause, recovery=None):
+        self.phase = phase
+        self.cause = cause
+        self.recovery = recovery
+
+
+@contextlib.contextmanager
+def at_phase(phase):
+    try:
+        yield
+    except PhaseFailure:
+        raise
+    except Exception as error:
+        raise PhaseFailure(phase, error) from None
+
+
+def diagnostic(error):
+    phase = "operation"
+    recovery = None
+    if isinstance(error, PhaseFailure):
+        phase, recovery, error = error.phase, error.recovery, error.cause
+
+    if isinstance(error, maintenance.PaginationError):
+        code = error.code
+        message = f"{error} (page start {error.start})."
+    elif isinstance(error, maintenance.InvalidParentError):
+        code, message = "invalid_request", "Each parent must be an active top-level bibliographic item."
+    elif isinstance(error, RequestError):
+        code, message = "validation", str(error)
+    elif isinstance(error, maintenance.transport.ProxyConfigurationError):
+        code, message = "proxy_config", str(error)
+    elif isinstance(error, HTTPError):
+        code, message = "upstream_http", f"Zotero or storage returned HTTP {error.code}."
+    elif isinstance(error, (json.JSONDecodeError, UnicodeDecodeError)):
+        code, message = "invalid_json", "The response or local input is not valid UTF-8 JSON."
+    elif isinstance(error, FileNotFoundError):
+        code, message = "missing_file", "A maintenance file or directory was not found."
+    elif isinstance(error, PermissionError):
+        code, message = "filesystem", "The worker could not access maintenance files. Check service permissions."
+    else:
+        reason = error.reason if isinstance(error, URLError) else error
+        if isinstance(reason, ssl.SSLCertVerificationError):
+            code, message = "tls_certificate", "Python could not verify the upstream TLS certificate. Check its trust store."
+        elif isinstance(reason, ssl.SSLError):
+            code, message = "tls", "The worker could not complete the upstream TLS connection."
+        elif isinstance(reason, TimeoutError):
+            code, message = "network_timeout", "A Python proxy or upstream request timed out."
+        elif isinstance(reason, socket.gaierror):
+            code, message = "dns", "The worker could not resolve the proxy or network endpoint."
+        elif type(reason).__module__ == "socks":
+            code, message = "socks", "The SOCKS proxy rejected the connection or returned an invalid response."
+        elif isinstance(error, (URLError, HTTPException, ConnectionError)):
+            code, message = "network", "The worker could not complete the network request."
+        elif isinstance(error, OSError):
+            code, message = "io", "The worker encountered an I/O failure."
+        else:
+            code, message = "internal", "The worker encountered an unexpected error."
+
+    if recovery:
+        message = f"{recovery} {message}"
+    return {"error": message, "diagnostic": {"code": code, "phase": phase}}
 
 
 def private_directory(path, *, create=True):
@@ -63,11 +131,36 @@ def protected_evidence(api, records):
     protected_names = {"ai-use logs", *(name.casefold() for name in evidence.COLLECTIONS.values())}
     collections = {}
     start = 0
-    while True:
-        page = api.request(f"/collections?limit=100&start={start}")
-        collections.update((entry["key"], entry["data"]) for entry in page)
-        if len(page) < 100:
-            break
+    total = None
+    while total is None or start < total:
+        page, headers = api.request(f"/collections?limit=100&start={start}", with_headers=True)
+        try:
+            count = int(headers["Total-Results"])
+            if count < 0:
+                raise ValueError
+        except (KeyError, TypeError, ValueError) as error:
+            raise maintenance.PaginationError("pagination_headers",
+                                              "Zotero did not return a valid collection count", start) from error
+        if total is not None and count != total:
+            raise maintenance.PaginationError("library_changed", "Collections changed during discovery; rerun the scan", start)
+        total = count
+        if not isinstance(page, list) or len(page) > 100:
+            raise maintenance.PaginationError("page_shape", "Zotero returned an invalid collection page", start)
+        for entry in page:
+            row = entry.get("data") if isinstance(entry, dict) else None
+            key = entry.get("key") if isinstance(entry, dict) else None
+            parent = row.get("parentCollection") if isinstance(row, dict) else None
+            if (not isinstance(key, str) or not maintenance.KEY.fullmatch(key) or not isinstance(row, dict)
+                    or not isinstance(row.get("name"), str)
+                    or (parent not in (None, False) and not isinstance(parent, str))):
+                raise maintenance.PaginationError("record_shape", "Zotero returned an invalid collection record", start)
+            if key in collections:
+                raise maintenance.PaginationError("pagination_inconsistent",
+                                                  "Zotero returned duplicate collection keys; rerun the scan", start)
+            collections[key] = row
+        if start + len(page) > total or (not page and start < total):
+            raise maintenance.PaginationError("pagination_inconsistent",
+                                              "Zotero returned inconsistent collection pages; rerun the scan", start)
         start += len(page)
 
     protected = {key for key, row in collections.items() if row["name"].casefold() in protected_names}
@@ -205,7 +298,7 @@ def recovery_changes(backup, records):
         if same_record(original, current):
             continue
         if (not same_record(intended, current) or current["version"] <= original["version"]):
-            raise RequestError(f"Record {key} differs from both backup states. Review it manually")
+            raise RequestError("A record differs from both backup states. Review it manually")
         changes = {field: original.get(field, 0 if field == "deleted" else [] if isinstance(
             intended[field], list) else "") for field in fields}
         pending.append({"current": current, "changes": changes})
@@ -272,12 +365,18 @@ class Worker:
         return self.save_plan("merge", {"plan": plan, "keys": selected, "trash": trash}, summary)
 
     def plan_notes(self):
-        parents = keys(self.args.get("parents", []))
-        start = bounded_int(self.args, "start", 0, 100_000_000)
-        limit = bounded_int(self.args, "limit", 20, 50, 1)
-        records, _ = self.api.library_items()
-        protected = protected_evidence(self.api, records)
-        matches = maintenance.plan_note_dedup(self.api, parents, records=records, excluded=protected)
+        with at_phase("validate_request"):
+            if self.args.keys() - {"library", "parents", "start", "limit"}:
+                raise RequestError("Unknown argument for note cleanup.")
+            parents = keys(self.args.get("parents", []))
+            start = bounded_int(self.args, "start", 0, 100_000_000)
+            limit = bounded_int(self.args, "limit", 20, 50, 1)
+        with at_phase("scan_items"):
+            records, _ = self.api.library_items()
+        with at_phase("scan_collections"):
+            protected = protected_evidence(self.api, records)
+        with at_phase("match_notes"):
+            matches = maintenance.plan_note_dedup(self.api, parents, records=records, excluded=protected)
         page = matches[start:start + limit]
         # Keep individual writes within a bounded operation, even for one large family.
         remaining = 50
@@ -301,7 +400,8 @@ class Worker:
                    "total": len(matches), "nextStart": next_start if next_start < len(matches) else None}
         if not groups:
             return summary | {"planId": None}
-        return self.save_plan("notes", {"groups": groups}, summary)
+        with at_phase("save_plan"):
+            return self.save_plan("notes", {"groups": groups}, summary)
 
     def reviewed_manifest(self, manifest_id, root):
         keys([root], 1)
@@ -384,8 +484,9 @@ class Worker:
         maintenance.backup(backup, backup_path)
         try:
             verified = apply()
-        except Exception:
-            raise RequestError(f"Apply stopped. Inspect backup {path.stem} before taking further action") from None
+        except Exception as error:
+            raise PhaseFailure("apply", error,
+                               f"Apply stopped. Inspect backup {path.stem} before taking further action.") from None
         return {"backupId": path.stem, "status": "verified", **result, **(verified or {})}
 
     def prepare_apply(self, kind, payload):
@@ -429,11 +530,18 @@ class Worker:
         raise RequestError("Unknown plan type")
 
 
-def main():
-    os.umask(0o077)
-    request = json.load(sys.stdin)
-    token = os.getenv("ZOTERO_API_KEY", "")
-    worker = Worker(request, token)
+def run(request, token):
+    with at_phase("validate_request"):
+        if (not isinstance(request, dict) or not isinstance(request.get("operation"), str)
+                or not isinstance(request.get("args"), dict) or not isinstance(request.get("state"), str)
+                or not Path(request["state"]).is_absolute() or type(request.get("allowWrite")) is not bool
+                or not isinstance(request.get("library"), str)):
+            raise RequestError("Invalid maintenance request envelope.")
+        alias = "personal" if request["library"].startswith("/users/") else "group:" + request["library"].split("/")[-1]
+        if request["args"].get("library") != alias:
+            raise RequestError("Maintenance library alias does not match the selected library.")
+    with at_phase("initialize"):
+        worker = Worker(request, token)
     operations = {
         "plan_duplicate_consolidation": worker.plan_merge,
         "plan_child_note_cleanup": worker.plan_notes,
@@ -444,24 +552,28 @@ def main():
         "plan_backup_recovery": worker.plan_recovery,
         "apply_maintenance_plan": worker.apply,
     }
-    with (worker.state / "worker.lock").open("a") as lock:
+    with at_phase("validate_request"):
+        operation = operations.get(request["operation"])
+        if operation is None:
+            raise RequestError("Unknown maintenance operation.")
+    with at_phase("operation"), (worker.state / "worker.lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise RequestError("Another maintenance operation is running. Try again after it finishes") from None
         with contextlib.redirect_stdout(sys.stderr):
-            return operations[request["operation"]]()
+            return operation()
+
+
+def main():
+    os.umask(0o077)
+    try:
+        with at_phase("validate_request"):
+            request = json.load(sys.stdin)
+        return run(request, os.getenv("ZOTERO_API_KEY", ""))
+    except Exception as error:
+        return diagnostic(error)
 
 
 if __name__ == "__main__":
-    try:
-        response = main()
-    except (RequestError, maintenance.transport.ProxyConfigurationError) as error:
-        response = {"error": str(error)}
-    except FileNotFoundError:
-        response = {"error": "Maintenance snapshot or staged manifest was not found"}
-    except HTTPError as error:
-        response = {"error": f"Zotero or storage returned HTTP {error.code}"}
-    except Exception:
-        response = {"error": "Maintenance could not validate or process the request. Inspect the plan and server state"}
-    print(json.dumps(response))
+    print(json.dumps(main() | {"diagnosticsVersion": DIAGNOSTICS_VERSION}))

@@ -60,3 +60,31 @@ Set `MNEMOSYNE_WRITE_LIBRARIES=auto` together with `MNEMOSYNE_ACCESS_MODE=read-w
 2. Put the virtual environment's `bin` directory first on the MNEMOSYNE service's `PATH`. The JVM launches `python3 -IB`, so packages must be installed in that interpreter's environment. Set `MNEMOSYNE_PROXY=socks5h://127.0.0.1:1080` or use the equivalent `socks5://` scheme. The proxy endpoint must be reachable from the service. Zotero API and storage hostnames are resolved by the proxy. For HTTP CONNECT or direct HTTPS, PySocks is optional.
 3. Run `mvn clean verify` and deploy the new `target/mnemosyne.jar` and the matching `scripts/` directory together. Keep the existing maintenance directory, library and write settings. If your deployment uses a custom CA, provide it to the Java trust store and configure Python through `SSL_CERT_FILE` or `SSL_CERT_DIR` as appropriate. Both clients verify the destination certificate and hostname.
 4. Restart MNEMOSYNE. If the tunnel launches or supervises the server, restart it as well. From ChatGPT, check `refresh_libraries` and run a read-only maintenance operation such as `plan_child_note_cleanup` for a known parent. Leave the resulting plan unapplied during verification.
+
+## Troubleshooting maintenance
+
+A successful `list_backups` call confirms the worker can read local backup storage. A child-note cleanup preview also makes Python HTTPS requests through the configured proxy, validates Zotero's item and collection pages, and scans the results for protected evidence before saving a plan.
+
+Maintenance errors include a phase, a code, and a trace ID. Use the trace ID to find the matching `MNEMOSYNE maintenance` entry in the Java service log. The service discards raw Python stderr and logs only the generated trace ID and validated diagnostic fields. Zotero response bodies, request URLs, item data, and exception traces stay out of both diagnostics and service logs.
+
+| Diagnostic | What to check |
+| --- | --- |
+| `validate_request/validation` | Supply the exact library alias from `list_libraries`, distinct parent keys, and a page limit from 1 through 50. |
+| `scan_items/tls_certificate` or `scan_collections/tls_certificate` | Verify the Python interpreter and its trusted CA bundle. Use `SSL_CERT_FILE` or `SSL_CERT_DIR` as appropriate. |
+| `socks`, `network`, or `network_timeout` | Check that the SOCKS endpoint is reachable from the worker and can establish the upstream TLS connection. |
+| `upstream_http` | Use the reported HTTP status to check Zotero access, rate limits, or upstream availability. |
+| `pagination_headers`, `page_shape`, or `record_shape` | The scan received missing headers or an invalid Zotero response. The phase identifies the endpoint family. |
+| `library_changed` or `pagination_inconsistent` | Rerun the preview once the library is stable. The scan stops before creating a plan. |
+| `worker_version`, `worker_protocol`, or `worker_exit` | Check that the deployed JAR and Python scripts are from the same revision. Verify the service interpreter and its dependencies. |
+
+For a Fish shell, run these commands from the checkout after the fix lands on `main`. Substitute the existing worker virtual environment. If the service supervisor sets its own environment, use the same interpreter and `PATH` there.
+
+```fish
+git switch main; and git pull --ff-only
+set -l mnemosyne_venv /path/to/mnemosyne-venv
+"$mnemosyne_venv/bin/python" -m pip install -r requirements-socks.txt; and "$mnemosyne_venv/bin/python3" -I -c 'import socks'
+set -gx PATH "$mnemosyne_venv/bin" $PATH
+mvn clean verify
+```
+
+Deploy the rebuilt JAR together with the matching `scripts/` directory and restart the MCP server using the existing service configuration. Restart the tunnel if it launches the server. In ChatGPT, run `list_backups` and check for `"diagnosticsVersion": 1` in the tool response. Then retry `plan_child_note_cleanup` with a known parent key and leave the plan unapplied. If it fails, capture the phase, code, and trace ID.
