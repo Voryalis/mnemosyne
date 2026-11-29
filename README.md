@@ -36,14 +36,17 @@ Mnemosyne implements the Model Context Protocol (MCP) using Java 21 and the Zote
 
 ### Architecture
 
-```mermaid
-flowchart LR
-    A["AI assistant / MCP client"] -->|"stdio or Streamable HTTP"| B["Java MCP server"]
-    B -->|"Research and inspection"| C["Zotero Web API v3"]
-    B -->|"Maintenance request"| D["Python worker"]
-    D -->|"Authorized API operations"| C
-    D --> E["Private plans, backups and staged evidence"]
-    C --> F["Personal and group libraries"]
+```text
+AI assistant / MCP client
+          |
+          v
+   Java MCP server ------> Zotero Web API v3
+          |                         |
+          v                         v
+   Python worker           Personal / group libraries
+          |
+          v
+   Private plans, backups and staged evidence
 ```
 
 Java and Python support direct HTTPS, HTTP CONNECT and SOCKS5 connections to Zotero. SOCKS5 destination DNS is resolved at the proxy. The optional Python SOCKS dependency is required only for SOCKS-based maintenance.
@@ -163,14 +166,14 @@ Example prompts:
 
 Maintenance is a separate, explicitly authorized workflow, not an automatic consequence of searching.
 
-```mermaid
-flowchart LR
-    A["Select library"] --> B["Preview plan"]
-    B --> C["Review changes and conflicts"]
-    C --> D["Explicit confirmation"]
-    D --> E["Private backup"]
-    E --> F["Apply and verify"]
-    F --> G["Inspect / guarded recovery"]
+```text
+Select library -> Preview plan -> Review changes
+                                      |
+                                      v
+Explicit confirmation -> Private backup -> Apply and verify
+                                               |
+                                               v
+                                      Inspect / guarded recovery
 ```
 
 ### Enable the worker
@@ -293,8 +296,3 @@ Run the Python commands in a virtual environment. OpenSSL is required for the lo
 
 [MIT](LICENSE).
 
-<div align="center">
-
-*Research infrastructure built around the sources, not around the conversation.*
-
-</div>
