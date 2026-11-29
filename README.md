@@ -10,6 +10,7 @@
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-303846)](https://www.python.org/)
 [![CI](https://github.com/Voryalis/mnemosyne/actions/workflows/maven.yml/badge.svg)](https://github.com/Voryalis/mnemosyne/actions/workflows/maven.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-303846)](LICENSE)
+[![Ko-fi](https://img.shields.io/badge/Support-Ko--fi-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/voryalis)
 
 [Start here](#quick-start) · [Capabilities](#capabilities) · [Maintenance](#library-maintenance) · [Deployment](docs/deployment.md) · [Validation](#validation)
 
@@ -296,3 +297,8 @@ Run the Python commands in a virtual environment. OpenSSL is required for the lo
 
 [MIT](LICENSE).
 
+<div align="center">
+
+*Research infrastructure built around the sources, not around the conversation.*
+
+</div>
