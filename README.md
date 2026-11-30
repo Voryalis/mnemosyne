@@ -240,7 +240,7 @@ The Python CLIs also support standalone workflows:
 
 ## Validation
 
-**Development status: pre-release.** The following live checks were completed on 29 November 2026 against the deployment of [`4e9d2ee`](https://github.com/Voryalis/mnemosyne/commit/4e9d2eeceba59ddf93c9e62509dbe7fc1fe88c64).
+**Version 0.1.0: release candidate, live verification completed.** The following live checks were completed on 29 November 2026 against the deployment of [`4e9d2ee`](https://github.com/Voryalis/mnemosyne/commit/4e9d2eeceba59ddf93c9e62509dbe7fc1fe88c64).
 
 | Check | Result |
 | --- | --- |
@@ -251,10 +251,21 @@ The Python CLIs also support standalone workflows:
 | Bibliographic duplicate detection | Passed across all five |
 | Duplicate consolidation preview | Passed; not applied |
 | Structured diagnostic errors | Verified with a rejected parent selection |
-| Live evidence archiving and backup recovery | Pending dedicated fixtures |
-| First versioned release | Pending |
+| Live evidence archiving and backup recovery | Passed on 30 November 2026 in an isolated disposable group |
+| First versioned release | Pending publication |
 
-No Zotero records were modified during these live checks. Successful previews do not establish end-to-end write or recovery guarantees.
+No Zotero records were modified during the 29 November deployment checks.
+
+### Release verification — 30 November 2026
+
+The release candidate at [`081c461`](https://github.com/Voryalis/mnemosyne/commit/081c461bfce8ae8d6d40a69da9eae777d0ed9bbc) passed [CI](https://github.com/Voryalis/mnemosyne/actions/runs/46354524785) (29 Java tests and 54 Python tests). All 13 live MCP verification steps passed in a dedicated private test group using synthetic records and a restricted key. The operator also confirmed manual attachment and index verification.
+
+- Invalid confirmation rejected before backup creation.
+- Evidence archive and independent SHA-256 verification succeeded; repeated application reused the attachment and index keys.
+- Exact duplicate child-note cleanup, backup inspection, guarded restoration and repeated recovery preview succeeded.
+- Initially nonidentical test notes were corrected before cleanup; no code change was needed.
+
+These results cover the tested workflows, not every possible production library state. See the [verification procedure](docs/release-verification.md).
 
 ## Troubleshooting
 
@@ -292,6 +303,7 @@ Run the Python commands in a virtual environment. OpenSSL is required for the lo
 | [Deployment](docs/deployment.md) | Service configuration, proxy setup, diagnostics |
 | [Zotero maintenance](docs/zotero-maintenance.md) | Review, consolidation and recovery |
 | [AI-use evidence](docs/zotero-ai-evidence.md) | Evidence preparation, archiving and verification |
+| [Release verification](docs/release-verification.md) | Automated coverage and live disposable-group procedure |
 
 ## License
 

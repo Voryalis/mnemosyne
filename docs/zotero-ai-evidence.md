@@ -2,6 +2,8 @@
 
 `scripts/zotero_ai_evidence.py` is an opt-in CLI for group `6757728`. Its destination is the existing **AI-use logs** collection (`3ALQQNFN`). On apply it reuses or creates **ChatGPT Interaction Records**, **Codex Interaction Records**, **Maintenance Evidence**, and **Compliance Review** under that collection. It creates an index note in Compliance Review that links each verified stored file to its AI-use activity.
 
+For an MCP archive in a dedicated test group, use the [disposable-group procedure](release-verification.md). The standalone archive command described here uses its fixed destination.
+
 ## Find and prepare sources
 
 Save each shared conversation as a local PDF, TXT, Markdown, or JSON file, or use the uploaded file's path in the managed workspace. You can prepare manually supplied Codex transcripts in the same formats, including native JSONL rollouts. Session directories are optional. If available, `discover --match MNEMOSYNE --match Zotero` can list candidate rollouts without printing messages.
