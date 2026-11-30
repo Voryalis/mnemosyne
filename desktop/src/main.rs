@@ -1,5 +1,6 @@
 mod backend;
 mod config;
+mod display;
 mod icons;
 mod theme;
 mod view;
@@ -492,6 +493,7 @@ impl iced::Executor for DesktopExecutor {
 }
 
 fn main() -> iced::Result {
+    display::select();
     tracing_subscriber::fmt()
         .with_writer(std::io::stderr)
         .with_ansi(false)

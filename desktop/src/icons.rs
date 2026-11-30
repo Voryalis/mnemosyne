@@ -1,9 +1,11 @@
+use std::cell::Cell;
+
 use iced::{
     Color, Point, Rectangle, Renderer, Theme, mouse,
     widget::canvas::{self, Canvas, Frame, Path, Stroke},
 };
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Icon {
     Mark,
     Overview,
@@ -20,6 +22,12 @@ pub enum Icon {
 
 struct Drawing(Icon, Color);
 
+#[derive(Default)]
+struct IconState {
+    geometry: canvas::Cache,
+    style: Cell<Option<(Icon, Color)>>,
+}
+
 pub fn icon<'a, Message: 'a>(glyph: Icon, color: Color, size: u32) -> iced::Element<'a, Message> {
     Canvas::new(Drawing(glyph, color))
         .width(size)
@@ -28,18 +36,30 @@ pub fn icon<'a, Message: 'a>(glyph: Icon, color: Color, size: u32) -> iced::Elem
 }
 
 impl<Message> canvas::Program<Message> for Drawing {
-    type State = ();
+    type State = IconState;
 
     fn draw(
         &self,
-        _: &(),
+        state: &IconState,
         renderer: &Renderer,
         _: &Theme,
         bounds: Rectangle,
         _: mouse::Cursor,
     ) -> Vec<canvas::Geometry> {
-        let mut frame = Frame::new(renderer, bounds.size());
-        frame.scale(bounds.width / 16.0);
+        let style = Some((self.0, self.1));
+        if state.style.replace(style) != style {
+            state.geometry.clear();
+        }
+        // Reuse unchanged geometry so incremental rendering can skip these icons.
+        vec![state.geometry.draw(renderer, bounds.size(), |frame| {
+            self.draw_icon(frame, bounds.width);
+        })]
+    }
+}
+
+impl Drawing {
+    fn draw_icon(&self, frame: &mut Frame, width: f32) {
+        frame.scale(width / 16.0);
         let stroke = Stroke::default().with_color(self.1).with_width(1.1);
         let lines: &[&[(f32, f32)]] = match self.0 {
             Icon::Mark => &[
@@ -157,6 +177,5 @@ impl<Message> canvas::Program<Message> for Drawing {
         if matches!(self.0, Icon::Research) {
             frame.stroke(&Path::circle(Point::new(6.5, 6.5), 4.7), stroke);
         }
-        vec![frame.into_geometry()]
     }
 }

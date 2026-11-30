@@ -32,7 +32,7 @@ secret-tool store --label='MNEMOSYNE Zotero key' application mnemosyne-desktop c
 
 Enter the value at the command prompt. An inherited `ZOTERO_API_KEY` takes precedence. Graphical key entry is planned for v0.2.0. `MNEMOSYNE_BACKEND_JAR`, `ZOTERO_USER_ID`, `ZOTERO_GROUP_IDS` and `MNEMOSYNE_PROXY` are launch-time fallbacks. Backend settings take effect after restarting the desktop-owned session.
 
-Wayland requires a running compositor and working native Wayland libraries. X11 is enabled and can be selected by launching with `env -u WAYLAND_DISPLAY` from a session with a valid `DISPLAY`. Linux portal theme notifications depend on the installed desktop portal and user session. Windows, macOS and Linux ARM64 remain unverified.
+Wayland requires a running compositor and working native Wayland libraries. The desktop prefers Wayland and offers `--display-backend x11` as a per-launch XWayland workaround for hover corruption observed on Hyprland. See the [reproduction and rendering investigation](wayland-rendering.md). Linux portal theme notifications depend on the installed desktop portal and user session. Windows, macOS and Linux ARM64 remain unverified.
 
 ## Verification
 
