@@ -7,15 +7,17 @@ MNEMOSYNE uses a compositor-managed window with a compact toolbar, sidebar, scro
 | Toolbar | Start, cancel or stop an owned Java session, check Zotero, and open settings |
 | Sidebar | Workspace, Maintenance and System sections with original line icons and a selected row |
 | Overview | Actual backend version when connected, local MCP status, Zotero check status, access mode and readable library count after successful discovery |
-| Libraries | Name, alias and permissions reported by the current session |
-| Research and maintenance | Explanations and prerequisites for future desktop workflows. The released MCP tools continue to serve these tasks. |
-| Environment setup | Cached local discovery results, automatic-route draft, and review links to Settings and Connections |
+| Libraries | Name, alias and permissions, with paged collections and references for a selected readable library |
+| Research | Paged bibliographic search, reference metadata, citation and URL copying, and attachment and note listings |
+| Duplicates | Read-only candidates and matching fields from a bounded scan of the first 100 references |
+| Other maintenance | Explanations of future desktop workflows, with the released MCP tools available separately |
+| Environment setup | Cached discovery, reviewed backend and route drafts, masked key management, and explicit start, check and library navigation |
 | Connections | JAR availability, managed process controls and a Zotero discovery check |
 | Diagnostics | Latest bounded code, remediation and key bindings |
 | Settings | Instant theme switching and editable JAR, library and proxy settings |
 | Status bar | Backend state, Zotero discovery state, access mode and desktop version |
 
-Alt+↑ and Alt+↓ navigate pages, Alt+T cycles themes and system mode, Alt+B starts, cancels or stops the owned backend, Alt+R checks Zotero, Alt+J rechecks the JAR, Alt+S opens Settings and Alt+D opens Diagnostics. In Settings, Tab and Shift+Tab advance or reverse field focus, and Enter saves backend settings. Alt+O opens Environment setup, Alt+Shift+O rescans, and Alt+A prepares automatic routes for review while on that screen. Alt+M expands or collapses navigation at narrow widths. Use the corresponding window controls if your compositor reserves a shortcut.
+Alt+↑ and Alt+↓ navigate pages, Alt+T cycles themes and system mode, Alt+B starts, cancels or stops the owned backend, Alt+R checks Zotero, Alt+J rechecks the JAR, Alt+S opens Settings and Alt+D opens Diagnostics. In Settings, Tab and Shift+Tab advance or reverse field focus, and Enter saves backend settings. Alt+O opens Environment setup, Alt+Shift+O rescans, and Alt+A prepares automatic routes for review while on that screen. Alt+M expands or collapses navigation at narrow widths. Alt+L cycles readable library choices on Libraries, Research and Duplicates. Use the corresponding window controls if your compositor reserves a shortcut.
 
 Acceptance requires an X11 or Wayland window with usable scrolling on resize, three visibly distinct palettes with the same UI geometry, legible state labels, visible field focus and a durable theme preference. The X11 smoke check covered keyboard entry and saving at 750 × 550, then displayed a synthetic connection failure in Diagnostics. Screen-reader behavior and compositor-specific shortcut conflicts need platform validation. Native compositor window borders, close actions and scaling remain platform-managed.
 
@@ -36,3 +38,5 @@ Resize events select a breakpoint using logical dimensions. The content and navi
 The 11 screens rendered in all three themes at 1920 × 1080, 1280 × 800, 960 × 1080, 800 × 900 and 640 × 720 logical pixels on Xvfb at 1× and on native Wayland under nested Weston at 1×. X11 was additionally checked at 1.25× for the 960 and 640 logical widths. Native Wayland was checked at 2× at 640 × 720 logical pixels.
 
 The X11 run resized the same window across breakpoints in both directions and verified editing and saving a long synthetic JAR path at narrow width in each theme. At 640 × 720, a separate interaction check verified the theme dropdown, the navigation toggle, and preparation of automatic routes without changing the saved configuration. The Weston check exercised native Wayland input and buffer presentation. A dedicated XWayland or Hyprland retest remains open.
+
+The sprint added 1200, 1000 and 900 logical-pixel boundary cases to the 1× X11 and nested Weston matrix. The synthetic X11 interaction run covered collection hierarchy, short-page navigation, search, citation metadata, attachment listing, an empty note list, duplicate matches and cancellation while waiting for a reply. The cancellation check verified that the desktop-owned fixture exited. [Narrow Research screenshot](screenshots/research-narrow.png)

@@ -3,7 +3,9 @@ mod config;
 mod display;
 mod environment;
 mod icons;
+mod keyring;
 mod layout;
+mod research;
 mod theme;
 mod view;
 
@@ -93,6 +95,18 @@ enum Ui {
     ToggleSidebar,
     ScanEnvironment,
     PrepareAutomaticRoutes,
+    ReviewJar(PathBuf),
+    EditKey(String),
+    StoreKey,
+    RemoveKey,
+    CopyKeyPage,
+    SelectLibrary(String),
+    CycleLibrary,
+    EditSearch(String),
+    Search,
+    Read(research::Query),
+    BackToResults,
+    CopyResearch(String),
     MovePage(bool),
     ChooseTheme(Preference),
     CycleTheme,
@@ -108,12 +122,19 @@ enum Message {
     Ui(Ui),
     SystemTheme(iced::theme::Mode),
     WindowSized(iced::Size),
-    EnvironmentScanned(Vec<environment::Finding>),
+    EnvironmentScanned(environment::Report),
+    KeyringChanged(keyring::Change, Result<(), keyring::Error>),
     Saved(bool),
     Probed(bool),
     Started(Result<Client, Problem>),
     Stopped,
-    Discovered(Client, Result<Discovery, Problem>),
+    Discovered(Option<Client>, Result<Discovery, Problem>),
+    ReadFinished {
+        screen: Page,
+        query: research::Query,
+        client: Option<Client>,
+        result: Result<research::Reply, Problem>,
+    },
     CheckChild,
     Close,
 }
@@ -122,6 +143,7 @@ enum Message {
 enum Activity {
     Starting,
     Discovering,
+    Reading,
     Stopping,
 }
 
@@ -135,7 +157,11 @@ struct App {
     page: Page,
     layout: Option<Layout>,
     sidebar_expanded: bool,
-    environment: Option<Vec<environment::Finding>>,
+    environment: Option<environment::Report>,
+    key_input: String,
+    keyring_busy: bool,
+    keyring_message: Option<(&'static str, bool)>,
+    confirm_key_removal: bool,
     environment_scanning: bool,
     mode: iced::theme::Mode,
     jar_present: Option<bool>,
@@ -144,6 +170,11 @@ struct App {
     cancel: Option<oneshot::Sender<()>>,
     discovery: Option<bool>,
     libraries: Vec<Library>,
+    library_choice: Option<String>,
+    search_input: String,
+    read_result: Option<ReadResult>,
+    read_back: Vec<ReadResult>,
+    read_problem: Option<(Page, Problem)>,
     problem: Option<Problem>,
     settings_message: Option<&'static str>,
     saving: bool,
@@ -151,6 +182,13 @@ struct App {
     probing: bool,
     probe_pending: bool,
     closing: bool,
+}
+
+struct ReadResult {
+    screen: Page,
+    query: research::Query,
+    reply: research::Reply,
+    offsets: Vec<usize>,
 }
 
 impl App {
@@ -184,6 +222,10 @@ impl App {
     }
 
     fn open_page(&mut self, page: Page) -> Task<Message> {
+        if self.page != page {
+            self.key_input = String::new();
+            self.confirm_key_removal = false;
+        }
         self.page = page;
         if page == Page::Setup && self.environment.is_none() {
             return self.scan_environment();
@@ -268,6 +310,48 @@ impl App {
         Task::perform(client.stop(), |()| Message::Stopped)
     }
 
+    fn clear_reads(&mut self) {
+        self.library_choice = None;
+        self.read_result = None;
+        self.read_back.clear();
+        self.read_problem = None;
+    }
+
+    fn read(&mut self, query: research::Query) -> Task<Message> {
+        let Some(library) = self.library_choice.clone() else {
+            return Task::none();
+        };
+        if self.activity.is_some()
+            || self.closing
+            || !self
+                .libraries
+                .iter()
+                .any(|entry| entry.read && entry.alias == library)
+        {
+            return Task::none();
+        }
+        let Some(client) = self.client.take() else {
+            return Task::none();
+        };
+        let screen = self.page;
+        self.activity = Some(Activity::Reading);
+        self.read_problem = None;
+        let (sender, receiver) = oneshot::channel();
+        self.cancel = Some(sender);
+        Task::perform(
+            async move {
+                let (client, result) = client.read_cancellable(&library, &query, receiver).await;
+                Message::ReadFinished {
+                    screen,
+                    query,
+                    client,
+                    result,
+                }
+            },
+            |message| message,
+        )
+    }
+
     fn update(&mut self, message: Message) -> Task<Message> {
         let action = match message {
             Message::Ui(Ui::Navigate(page)) => self.open_page(page),
@@ -283,6 +367,185 @@ impl App {
                     "Review the automatic library routes, then save to use them on the next backend start.",
                 );
                 self.open_page(Page::Settings)
+            }
+            Message::Ui(Ui::ReviewJar(path)) if self.page == Page::Setup => {
+                if self
+                    .environment
+                    .as_ref()
+                    .is_some_and(|report| report.jars.contains(&path))
+                    && let Some(path) = path.to_str()
+                {
+                    self.draft.jar = path.into();
+                    self.settings_message =
+                        Some("Review the backend path and save before starting it.");
+                    return self.open_page(Page::Settings);
+                }
+                Task::none()
+            }
+            Message::Ui(Ui::EditKey(value)) if self.page == Page::Setup && !self.keyring_busy => {
+                if value.len() <= 256 {
+                    self.key_input = value;
+                }
+                self.confirm_key_removal = false;
+                Task::none()
+            }
+            Message::Ui(Ui::CopyKeyPage) => iced::clipboard::write(keyring::ZOTERO_KEYS.to_owned()),
+            Message::Ui(Ui::StoreKey) if self.page == Page::Setup && !self.keyring_busy => {
+                let key = std::mem::take(&mut self.key_input);
+                if !keyring::valid_key(&key) {
+                    self.keyring_message = Some(("Enter the alphanumeric Zotero API key.", false));
+                    return Task::none();
+                }
+                self.keyring_busy = true;
+                self.confirm_key_removal = false;
+                self.keyring_message = None;
+                Task::perform(keyring::change(keyring::Change::Store, key), |result| {
+                    Message::KeyringChanged(keyring::Change::Store, result)
+                })
+            }
+            Message::Ui(Ui::RemoveKey) if self.page == Page::Setup && !self.keyring_busy => {
+                if !std::mem::take(&mut self.confirm_key_removal) {
+                    self.confirm_key_removal = true;
+                    return Task::none();
+                }
+                self.key_input = String::new();
+                self.keyring_busy = true;
+                self.keyring_message = None;
+                Task::perform(
+                    keyring::change(keyring::Change::Remove, String::new()),
+                    |result| Message::KeyringChanged(keyring::Change::Remove, result),
+                )
+            }
+            Message::KeyringChanged(change, result) => {
+                self.keyring_busy = false;
+                self.keyring_message = Some(match result {
+                    Ok(()) => (
+                        match change {
+                            keyring::Change::Store => {
+                                "Key saved in Secret Service. Start a new backend session to use it."
+                            }
+                            keyring::Change::Remove => {
+                                "Key removed from Secret Service. Restart the backend to clear its current key."
+                            }
+                        },
+                        true,
+                    ),
+                    Err(error) => (error.description(), false),
+                });
+                Task::none()
+            }
+            Message::Ui(Ui::CycleLibrary)
+                if matches!(
+                    self.page,
+                    Page::Libraries | Page::Research | Page::Duplicates
+                ) && self.activity.is_none() =>
+            {
+                let readable: Vec<_> = self
+                    .libraries
+                    .iter()
+                    .filter(|library| library.read)
+                    .collect();
+                if !readable.is_empty() {
+                    let index = readable
+                        .iter()
+                        .position(|library| Some(&library.alias) == self.library_choice.as_ref())
+                        .map_or(0, |index| (index + 1) % readable.len());
+                    return self.update(Message::Ui(Ui::SelectLibrary(
+                        readable[index].alias.clone(),
+                    )));
+                }
+                Task::none()
+            }
+            Message::Ui(Ui::SelectLibrary(alias)) if self.activity.is_none() => {
+                if self.library_choice.as_ref() != Some(&alias)
+                    && self
+                        .libraries
+                        .iter()
+                        .any(|library| library.alias == alias && library.read)
+                {
+                    self.clear_reads();
+                    self.library_choice = Some(alias);
+                }
+                Task::none()
+            }
+            Message::Ui(Ui::EditSearch(value)) if self.activity.is_none() && value.len() <= 512 => {
+                self.search_input = value;
+                Task::none()
+            }
+            Message::Ui(Ui::Search)
+                if self.page == Page::Research && !self.search_input.trim().is_empty() =>
+            {
+                self.read(research::Query::Search {
+                    query: self.search_input.trim().to_owned(),
+                    start: 0,
+                })
+            }
+            Message::Ui(Ui::Read(query))
+                if matches!(
+                    self.page,
+                    Page::Libraries | Page::Research | Page::Duplicates
+                ) =>
+            {
+                self.read(query)
+            }
+            Message::Ui(Ui::BackToResults) if self.activity.is_none() => {
+                if self
+                    .read_back
+                    .last()
+                    .is_some_and(|result| result.screen == self.page)
+                {
+                    self.read_result = self.read_back.pop();
+                }
+                Task::none()
+            }
+            Message::Ui(Ui::CopyResearch(value)) => iced::clipboard::write(value),
+            Message::ReadFinished {
+                screen,
+                query,
+                client,
+                result,
+            } => {
+                self.cancel = None;
+                self.activity = None;
+                self.client = client;
+                if self.client.is_none() {
+                    self.discovery = None;
+                    self.libraries.clear();
+                    self.clear_reads();
+                }
+                match result {
+                    Ok(reply) if self.client.is_some() => {
+                        let previous = self.read_result.take().filter(|item| item.screen == screen);
+                        let mut offsets = Vec::new();
+                        if let Some(previous) = previous {
+                            if query.drills_from(&previous.query) {
+                                self.read_back.push(previous);
+                            } else if query.page(previous.query.start()).as_ref()
+                                == Some(&previous.query)
+                            {
+                                offsets = previous.offsets;
+                                research::update_offsets(
+                                    &mut offsets,
+                                    previous.query.start(),
+                                    query.start(),
+                                );
+                            } else {
+                                self.read_back.clear();
+                            }
+                        } else {
+                            self.read_back.clear();
+                        }
+                        self.read_result = Some(ReadResult {
+                            screen,
+                            query,
+                            reply,
+                            offsets,
+                        });
+                    }
+                    Ok(_) => self.read_problem = Some((screen, Problem::Exited)),
+                    Err(problem) => self.read_problem = Some((screen, problem)),
+                }
+                Task::none()
             }
             Message::EnvironmentScanned(report) => {
                 self.environment_scanning = false;
@@ -400,6 +663,7 @@ impl App {
                 self.activity = None;
                 self.discovery = None;
                 self.libraries.clear();
+                self.clear_reads();
                 Task::none()
             }
             Message::Ui(Ui::Discover) if self.activity.is_none() && !self.closing => {
@@ -417,7 +681,16 @@ impl App {
                             reply = client.discover() => Some(reply),
                         };
                         if let Some(result) = result {
-                            Message::Discovered(client, result)
+                            if matches!(
+                                result,
+                                Err(Problem::Timeout | Problem::Protocol | Problem::Exited)
+                            ) || client.exited()
+                            {
+                                client.stop().await;
+                                Message::Discovered(None, result.and(Err(Problem::Exited)))
+                            } else {
+                                Message::Discovered(Some(client), result)
+                            }
                         } else {
                             client.stop().await;
                             Message::Stopped
@@ -426,11 +699,12 @@ impl App {
                     |message| message,
                 )
             }
-            Message::Discovered(mut client, result) => {
+            Message::Discovered(client, result) => {
                 self.cancel = None;
                 self.activity = None;
                 self.discovery = Some(false);
                 self.libraries.clear();
+                self.clear_reads();
                 self.problem = None;
                 match result {
                     Ok(discovery) if discovery.discovery_status == "ok" => {
@@ -440,19 +714,14 @@ impl App {
                     Ok(_) => self.record(Problem::ZoteroDiscovery),
                     Err(problem) => self.record(problem),
                 }
-                if client.exited() {
-                    self.record(Problem::Exited);
-                    self.discovery = None;
-                    self.libraries.clear();
-                } else {
-                    self.client = Some(client);
-                }
+                self.client = client;
                 Task::none()
             }
             Message::CheckChild => {
                 if self.client.as_mut().is_some_and(Client::exited) {
                     self.client = None;
                     self.libraries.clear();
+                    self.clear_reads();
                     self.discovery = None;
                     self.record(Problem::Exited);
                 }
@@ -472,7 +741,7 @@ impl App {
             }
             _ => Task::none(),
         };
-        if self.closing && self.activity.is_none() && !self.saving {
+        if self.closing && self.activity.is_none() && !self.saving && !self.keyring_busy {
             return if self.client.is_some() {
                 self.stop()
             } else {
@@ -528,6 +797,7 @@ fn key_event(event: iced::Event, status: iced::event::Status, _: window::Id) -> 
         Key::Character("o" | "O") if modifiers.alt() => Some(Ui::Navigate(Page::Setup)),
         Key::Character("m" | "M") if modifiers.alt() => Some(Ui::ToggleSidebar),
         Key::Character("j" | "J") if modifiers.alt() => Some(Ui::Probe),
+        Key::Character("l" | "L") if modifiers.alt() => Some(Ui::CycleLibrary),
         Key::Character("r" | "R") if modifiers.alt() => Some(Ui::Discover),
         Key::Character("s" | "S") if modifiers.alt() => Some(Ui::Navigate(Page::Settings)),
         Key::Character("d" | "D") if modifiers.alt() => Some(Ui::Navigate(Page::Diagnostics)),
@@ -587,6 +857,49 @@ fn main() -> iced::Result {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unreadable_library_cannot_be_selected() {
+        let mut app = App {
+            libraries: vec![Library {
+                alias: "group:99".into(),
+                name: "Synthetic".into(),
+                read: false,
+                write: false,
+            }],
+            ..App::default()
+        };
+        let _ = app.update(Message::Ui(Ui::SelectLibrary("group:99".into())));
+        assert!(app.library_choice.is_none());
+    }
+
+    #[test]
+    fn reviewing_discovered_jar_changes_only_the_draft() {
+        let discovered = PathBuf::from("/fixture/discovered.jar");
+        let config = Config {
+            jar: "/fixture/approved.jar".into(),
+            ..Config::default()
+        };
+        let mut app = App {
+            draft: config.clone(),
+            config,
+            page: Page::Setup,
+            environment: Some(environment::Report {
+                findings: Vec::new(),
+                jars: vec![discovered.clone()],
+            }),
+            ..App::default()
+        };
+        let _ = app.update(Message::Ui(Ui::ReviewJar(PathBuf::from(
+            "/fixture/unlisted.jar",
+        ))));
+        assert_eq!(app.page, Page::Setup);
+        assert_eq!(&app.draft.jar, "/fixture/approved.jar");
+        let _ = app.update(Message::Ui(Ui::ReviewJar(discovered)));
+        assert_eq!(app.page, Page::Settings);
+        assert_eq!(&app.draft.jar, "/fixture/discovered.jar");
+        assert_eq!(&app.config.jar, "/fixture/approved.jar");
+    }
 
     #[test]
     fn onboarding_prepares_a_draft_without_replacing_a_saved_route() {

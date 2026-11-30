@@ -24,13 +24,11 @@ and ./target/release/mnemosyne-desktop
 
 `rustup run stable cargo` selects the stable toolchain explicitly, even when `cargo` on PATH is a standalone executable. The build uses `target` explicitly so the launch path matches the build output.
 
-Launch from the checkout to find the default Maven JAR, or set an absolute JAR path in Settings. Configure a numeric library ID, comma-separated group IDs or `auto`, then use Start backend and Check connection. For private reads, use an unlocked Secret Service session (for example GNOME Keyring on Hyprland). Store a read-only test key with the following command.
+Launch from the checkout to find the default Maven JAR. In **Environment setup**, review a candidate path and save it in Settings, or enter an approved absolute path directly. Prepare automatic personal and group routes from Setup or enter specific IDs. Configure an approved proxy in Settings where required.
 
-```sh
-secret-tool store --label='MNEMOSYNE Zotero key' application mnemosyne-desktop credential zotero
-```
+For private reads, start and unlock Linux Secret Service, such as GNOME Keyring on Hyprland. Create or review a Zotero API key, enter it in the masked field, and explicitly save it. The same action replaces the desktop entry. Remove stored key requires a second confirmation. Use **Start backend**, then **Check Zotero**, then **Open libraries**. Restart the owned session after changing credentials or backend settings. [Zotero key management](https://www.zotero.org/settings/keys)
 
-Enter the value at the command prompt. An inherited `ZOTERO_API_KEY` takes precedence. Graphical key entry is planned for v0.2.0. `MNEMOSYNE_BACKEND_JAR`, `ZOTERO_USER_ID`, `ZOTERO_GROUP_IDS` and `MNEMOSYNE_PROXY` are launch-time fallbacks. Backend settings take effect after restarting the desktop-owned session.
+An inherited `ZOTERO_API_KEY` takes precedence. `MNEMOSYNE_BACKEND_JAR`, `ZOTERO_USER_ID`, `ZOTERO_GROUP_IDS` and `MNEMOSYNE_PROXY` remain supported as launch-time fallbacks.
 
 Wayland requires a running compositor and working native Wayland libraries. The desktop prefers Wayland and offers `--display-backend x11` as a per-launch XWayland workaround for hover corruption observed on Hyprland. See the [reproduction and rendering investigation](wayland-rendering.md). Linux portal theme notifications depend on the installed desktop portal and user session. Windows, macOS and Linux ARM64 remain unverified.
 
@@ -59,3 +57,26 @@ Start with a native Linux binary, a desktop entry, the existing Java JAR and mat
 Iced 0.14 supplies the native widgets, Tiny Skia renderer, X11 and Wayland integration, and Linux theme notifications. Tokio 1 handles timed IPC and child supervision. Serde and serde_json provide typed settings and MCP frames. Tracing supplies diagnostic records. Tempfile handles atomic settings replacement and URL validates proxy endpoints. Secret Service uses the host's `secret-tool` client and OS credential service. The foundation has no local database.
 
 RustSec `cargo audit` against advisory database `05e4504` reported no vulnerability-class advisories. It reported four unmaintained transitive packages (`ttf-parser`, `zbus_names`, `zvariant`, `zvariant_derive`) and one unsoundness warning for `lru` in the optional wgpu dependency graph. `cargo tree -i lru` and `cargo tree -i iced_wgpu` show neither in the supported Linux software-renderer build. Recheck those warnings before activating wgpu or adding another platform.
+
+### Proposed development desktop entry
+
+A local desktop entry can launch a specific development checkout with its own working directory.
+
+```ini
+[Desktop Entry]
+Type=Application
+Name=MNEMOSYNE Desktop
+Exec="/absolute/path/to/mnemosyne/target/release/mnemosyne-desktop" --display-backend auto
+Path=/absolute/path/to/mnemosyne
+Terminal=false
+Categories=Education;Science;
+```
+
+Use the absolute path to the reviewed checkout. Keep secrets in Secret Service or the private launch environment. The proposal uses the development build and its checkout JAR. A packaged installer remains future work.
+
+## Developer acceptance checklist
+
+- In Hyprland compare native Wayland `--display-backend wayland` and the temporary XWayland workaround `--display-backend x11`. Hover the sidebar, toolbar, theme dropdown and fields, then scroll Setup. Repeat at the actual fractional scale and tiled width. [Rendering protocol](wayland-rendering.md)
+- Tile wide and narrow, verify label and toolbar fit across the 900 and 1200 logical-pixel edges, then navigate and edit a long path using the keyboard. Switch through all three themes and restart to check persistence.
+- On a disposable desktop profile, review a proposed JAR path and automatic routes. Confirm each stays a draft until saved. With an unlocked keyring, save, replace and remove a test credential, restarting the owned session after changes.
+- Start the reviewed read-only backend, check connectivity, select a readable library, page through collections and references, and try a search, reference details and a duplicate scan. Cancel an outstanding read and verify only the desktop-owned session closes.

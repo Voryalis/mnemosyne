@@ -14,6 +14,8 @@ pub enum Status {
     Verified,
     Unavailable,
     Unauthorized,
+    NotConfigured,
+    External,
 }
 
 impl Status {
@@ -23,6 +25,8 @@ impl Status {
             Self::Verified => "Verified",
             Self::Unavailable => "Unavailable",
             Self::Unauthorized => "Unauthorized",
+            Self::NotConfigured => "Not configured",
+            Self::External => "Externally managed",
         }
     }
 }
@@ -31,6 +35,11 @@ pub struct Finding {
     pub component: &'static str,
     pub status: Status,
     pub detail: &'static str,
+}
+
+pub struct Report {
+    pub findings: Vec<Finding>,
+    pub jars: Vec<PathBuf>,
 }
 
 fn finding(component: &'static str, status: Status, detail: &'static str) -> Finding {
@@ -91,7 +100,7 @@ fn zotero_running() -> bool {
         })
 }
 
-fn local_findings(config: &Config) -> Vec<Finding> {
+fn local_findings(config: &Config, has_candidate: bool) -> Vec<Finding> {
     let user_flatpak = home_path(
         "XDG_DATA_HOME",
         "flatpak/exports/share/applications/org.zotero.Zotero.desktop",
@@ -102,13 +111,19 @@ fn local_findings(config: &Config) -> Vec<Finding> {
             ".local/share/flatpak/exports/share/applications/org.zotero.Zotero.desktop",
         )
     });
-    let installed = any_file(&[
+    let native_zotero = any_file(&[
         "/usr/bin/zotero",
         "/opt/zotero/zotero",
         "/usr/share/applications/zotero.desktop",
-        "/var/lib/flatpak/exports/share/applications/org.zotero.Zotero.desktop",
-    ]) || user_flatpak.is_some_and(|path| path.is_file());
-    let data = home_path("HOME", "Zotero").is_some_and(|path| path.is_dir());
+    ]) || home_path("HOME", ".local/share/applications/zotero.desktop")
+        .is_some_and(|path| path.is_file());
+    let flatpak =
+        Path::new("/var/lib/flatpak/exports/share/applications/org.zotero.Zotero.desktop")
+            .is_file()
+            || user_flatpak.is_some_and(|path| path.is_file());
+    let data = ["Zotero", ".var/app/org.zotero.Zotero/Zotero"]
+        .into_iter()
+        .any(|location| home_path("HOME", location).is_some_and(|path| path.is_dir()));
     let profiles = [
         ".zotero/zotero/profiles.ini",
         ".var/app/org.zotero.Zotero/.zotero/zotero/profiles.ini",
@@ -153,10 +168,16 @@ fn local_findings(config: &Config) -> Vec<Finding> {
     let x11 = configured_env("DISPLAY");
     vec![
         detected(
-            "Zotero installation",
-            installed,
+            "Native Zotero",
+            native_zotero,
             "Standard launcher or installation found",
-            "No standard installation found",
+            "No standard native installation found",
+        ),
+        detected(
+            "Flatpak Zotero",
+            flatpak,
+            "Zotero Flatpak launcher found",
+            "No standard Flatpak installation found",
         ),
         detected(
             "Running Zotero",
@@ -182,8 +203,12 @@ fn local_findings(config: &Config) -> Vec<Finding> {
         ),
         detected(
             "Backend JAR",
-            backend::jar_path(config).is_some() || packaged,
-            "Backend candidate found. Review in Settings before use",
+            has_candidate,
+            if backend::jar_path(config).is_some() {
+                "The saved or default path is available. Other candidates require review."
+            } else {
+                "A candidate is available to review and save before use."
+            },
             "No configured, bundled or checkout JAR found",
         ),
         detected(
@@ -192,18 +217,32 @@ fn local_findings(config: &Config) -> Vec<Finding> {
             "Configured or checkout worker file found",
             "No configured or checkout worker file found",
         ),
-        detected(
-            "MCP service",
-            registered_mcp,
-            "Service registration found. Running state is unverified",
-            "No known service registration found",
-        ),
-        detected(
-            "Cloudflare tunnel",
-            tunnel,
-            "Known configuration or service file found",
-            "No known tunnel configuration found",
-        ),
+        if registered_mcp {
+            finding(
+                "MCP service",
+                Status::External,
+                "Service registration found. Running state is unverified",
+            )
+        } else {
+            finding(
+                "MCP service",
+                Status::Unavailable,
+                "No known service registration found",
+            )
+        },
+        if tunnel {
+            finding(
+                "Cloudflare tunnel",
+                Status::External,
+                "Known configuration or service file found",
+            )
+        } else {
+            finding(
+                "Cloudflare tunnel",
+                Status::Unavailable,
+                "No known tunnel configuration found",
+            )
+        },
         detected(
             "Linux Secret Service",
             Path::new("/usr/bin/secret-tool").is_file()
@@ -217,12 +256,19 @@ fn local_findings(config: &Config) -> Vec<Finding> {
             "Application key is configured. Verify through the managed connection",
             "No launch key detected. The managed connection can look up an application key in Secret Service",
         ),
-        detected(
-            "MNEMOSYNE proxy",
-            app_proxy,
-            "An application setting is present. Use Check connection to verify",
-            "Direct HTTPS is the default",
-        ),
+        if app_proxy {
+            finding(
+                "MNEMOSYNE proxy",
+                Status::Detected,
+                "An application setting is present. Use Check Zotero to verify",
+            )
+        } else {
+            finding(
+                "MNEMOSYNE proxy",
+                Status::NotConfigured,
+                "Direct HTTPS is the default",
+            )
+        },
         detected(
             "System proxy hints",
             system_proxy,
@@ -284,9 +330,12 @@ fn java_supported(output: &str) -> bool {
         .is_some_and(|major| major >= 21)
 }
 
-pub async fn discover(config: Config) -> Vec<Finding> {
+pub async fn discover(config: Config) -> Report {
     let (local, java, python) = tokio::join!(
-        tokio::task::spawn_blocking(move || local_findings(&config)),
+        tokio::task::spawn_blocking(move || {
+            let jars = backend::jar_candidates(&config);
+            (local_findings(&config, !jars.is_empty()), jars)
+        }),
         system_probe("/usr/bin/java", &["--version"]),
         system_probe(
             "/usr/bin/python3",
@@ -298,7 +347,7 @@ pub async fn discover(config: Config) -> Vec<Finding> {
             ]
         ),
     );
-    let mut report = local.unwrap_or_default();
+    let (mut report, jars) = local.unwrap_or_default();
     report.push(if java.as_deref().is_some_and(java_supported) {
         finding(
             "Java runtime",
@@ -339,7 +388,10 @@ pub async fn discover(config: Config) -> Vec<Finding> {
             "Optional dependency not found in compatible system Python",
         )
     });
-    report
+    Report {
+        findings: report,
+        jars,
+    }
 }
 
 #[cfg(test)]

@@ -2,9 +2,7 @@ use crate::config::{self, Config};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    env,
-    ffi::OsString,
-    fs,
+    env, fs,
     os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     process::Stdio,
@@ -35,6 +33,7 @@ pub enum Problem {
     Protocol,
     Exited,
     ZoteroDiscovery,
+    ReadTool,
 }
 
 impl Problem {
@@ -47,7 +46,7 @@ impl Problem {
             Self::SessionLock => {
                 "Check that the desktop configuration directory is writable and private."
             }
-            Self::Canceled => "The pending connection operation was canceled.",
+            Self::Canceled => "The pending backend operation was canceled.",
             Self::RoutesMissing => "Configure a personal library or Zotero group in Settings.",
             Self::CredentialsUnavailable => {
                 "Automatic discovery needs a Zotero key. Unlock Secret Service or supply ZOTERO_API_KEY."
@@ -60,6 +59,9 @@ impl Problem {
             }
             Self::Protocol => "The backend returned an invalid or unsupported MCP response.",
             Self::Exited => "The owned Java process has exited. Start it again from Connections.",
+            Self::ReadTool => {
+                "The backend could not complete the read. Check library permissions and try again."
+            }
             Self::ZoteroDiscovery => {
                 "Zotero discovery is unavailable. Check the key, library grants and network or proxy."
             }
@@ -114,43 +116,28 @@ pub fn jar_path(config: &Config) -> Option<PathBuf> {
     (path.is_absolute() && path.is_file()).then_some(path)
 }
 
-enum CredentialSource {
-    Environment(OsString),
-    SecretService,
-}
-
-async fn credential(source: CredentialSource) -> Option<OsString> {
-    match source {
-        CredentialSource::Environment(value) => return Some(value),
-        CredentialSource::SecretService => {}
-    }
-    let mut child = Command::new("secret-tool")
-        .args([
-            "lookup",
-            "application",
-            "mnemosyne-desktop",
-            "credential",
-            "zotero",
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .ok()?;
-    let output = child.stdout.take()?;
-    let secret = timeout(Duration::from_secs(3), async {
-        let mut bytes = Vec::new();
-        output.take(4097).read_to_end(&mut bytes).await.ok()?;
-        if bytes.len() > 4096 || !child.wait().await.ok()?.success() {
-            return None;
+pub fn jar_candidates(config: &Config) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    for path in [
+        jar_path(config),
+        env::var_os("MNEMOSYNE_BACKEND_JAR").map(PathBuf::from),
+        env::current_dir()
+            .ok()
+            .map(|dir| dir.join("target/mnemosyne.jar")),
+        env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(|dir| dir.join("mnemosyne.jar"))),
+        Some(PathBuf::from("/usr/share/mnemosyne/mnemosyne.jar")),
+        Some(PathBuf::from("/opt/mnemosyne/mnemosyne.jar")),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if path.is_absolute() && path.is_file() && !candidates.contains(&path) {
+            candidates.push(path);
         }
-        String::from_utf8(bytes).ok()
-    })
-    .await
-    .ok()??;
-    let secret = secret.trim_end_matches(['\r', '\n']);
-    (!secret.is_empty() && !secret.contains(['\r', '\n', '\0'])).then(|| secret.into())
+    }
+    candidates
 }
 
 pub async fn start(config: Config, settings_path: Option<PathBuf>) -> Result<Client, Problem> {
@@ -168,19 +155,19 @@ pub async fn start(config: Config, settings_path: Option<PathBuf>) -> Result<Cli
         .join(",");
     config.user = config.user.trim().to_owned();
     config.validate().map_err(|_| Problem::Settings)?;
-    let jar = jar_path(&config).ok_or(Problem::JarMissing)?;
     if config.user.is_empty() && config.groups.is_empty() {
         return Err(Problem::RoutesMissing);
     }
+    let jar = jar_path(&config).ok_or(Problem::JarMissing)?;
     let path = settings_path.ok_or(Problem::SessionLock)?;
     let lock = tokio::task::spawn_blocking(move || session_lock(&path))
         .await
         .map_err(|_| Problem::SessionLock)??;
     let configured_key = env::var_os("ZOTERO_API_KEY").filter(|value| !value.is_empty());
     let key = if let Some(value) = configured_key {
-        credential(CredentialSource::Environment(value)).await
+        Some(value)
     } else {
-        credential(CredentialSource::SecretService).await
+        crate::keyring::lookup().await
     };
     if (config.user == "auto" || config.groups == "auto") && key.is_none() {
         return Err(Problem::CredentialsUnavailable);
@@ -327,32 +314,78 @@ impl Client {
         Err(Problem::Protocol)
     }
 
-    pub async fn discover(&mut self) -> Result<Discovery, Problem> {
+    async fn tool_data(&mut self, name: &str, arguments: Value) -> Result<Value, Problem> {
         let value = timeout(
             REQUEST_TIMEOUT,
-            self.request(
-                "tools/call",
-                json!({
-                    "name": "refresh_libraries", "arguments": {}
-                }),
-            ),
+            self.request("tools/call", json!({"name": name, "arguments": arguments})),
         )
         .await
         .map_err(|_| Problem::Timeout)??;
         if value["isError"] == true {
-            return Err(Problem::ZoteroDiscovery);
+            return Err(Problem::ReadTool);
         }
-        let result = if let Some(data) = value.get("structuredContent") {
-            serde_json::from_value(data.clone())
+        if let Some(data) = value.get("structuredContent") {
+            return Ok(data.clone());
+        }
+        serde_json::from_str(
+            value["content"][0]["text"]
+                .as_str()
+                .ok_or(Problem::Protocol)?,
+        )
+        .map_err(|_| Problem::Protocol)
+    }
+
+    pub async fn discover(&mut self) -> Result<Discovery, Problem> {
+        let data = self
+            .tool_data("refresh_libraries", json!({}))
+            .await
+            .map_err(|error| {
+                if error == Problem::ReadTool {
+                    Problem::ZoteroDiscovery
+                } else {
+                    error
+                }
+            })?;
+        serde_json::from_value(data).map_err(|_| Problem::Protocol)
+    }
+
+    pub async fn read(
+        &mut self,
+        library: &str,
+        query: &crate::research::Query,
+    ) -> Result<crate::research::Reply, Problem> {
+        let (name, arguments) = query.call(library);
+        let data = self.tool_data(name, arguments).await?;
+        crate::research::Reply::parse(query, data).map_err(|_| Problem::Protocol)
+    }
+
+    pub async fn read_cancellable(
+        mut self,
+        library: &str,
+        query: &crate::research::Query,
+        cancel: tokio::sync::oneshot::Receiver<()>,
+    ) -> (Option<Self>, Result<crate::research::Reply, Problem>) {
+        let result = tokio::select! {
+            biased;
+            _ = cancel => Err(Problem::Canceled),
+            reply = self.read(library, query) => reply,
+        };
+        // An interrupted read may have consumed a partial frame.
+        if matches!(
+            result,
+            Err(Problem::Canceled | Problem::Timeout | Problem::Protocol | Problem::Exited)
+        ) || self.exited()
+        {
+            self.stop().await;
+            let result = if result.is_ok() {
+                Err(Problem::Exited)
+            } else {
+                result
+            };
+            (None, result)
         } else {
-            serde_json::from_str(
-                value["content"][0]["text"]
-                    .as_str()
-                    .ok_or(Problem::Protocol)?,
-            )
+            (Some(self), result)
         }
-        .map_err(|_| Problem::Protocol)?;
-        Ok(result)
     }
 
     pub fn exited(&mut self) -> bool {
@@ -434,6 +467,72 @@ while read -r line; do :; done"#;
         assert_eq!(client.discover().await.unwrap().discovery_status, "ok");
         assert!(!client.exited());
         client.stop().await;
+    }
+
+    #[tokio::test]
+    async fn read_discards_stale_ids_and_redacts_rejected_tool_data() {
+        use crate::research::{Query, Reply};
+        let fixture = r#"read -r line
+printf '%s
+' '{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":"2025-03-26","capabilities":{"tools":{}},"serverInfo":{"name":"MNEMOSYNE","version":"0.1.0"}}}'
+read -r line
+read -r line
+case "$line" in *list_collections*) ;; *) exit 1;; esac
+printf '%s
+' '{"jsonrpc":"2.0","id":0,"result":{"structuredContent":{"items":[{"invalid":true}]}}}'
+printf '%s
+' '{"jsonrpc":"2.0","id":1,"result":{"structuredContent":{"items":[],"nextStart":null}}}'
+read -r line
+printf '%s
+' '{"jsonrpc":"2.0","id":2,"result":{"isError":true,"content":[{"text":"synthetic-private-detail"}]}}'
+while read -r line; do :; done"#;
+        let mut client = Client::launch(command(fixture), REQUEST_TIMEOUT)
+            .await
+            .unwrap();
+        let query = Query::Collections { start: 0 };
+        assert!(
+            matches!(client.read("group:42", &query).await, Ok(Reply::Collections(page)) if page.items.is_empty())
+        );
+        assert!(matches!(
+            client.read("group:42", &query).await,
+            Err(Problem::ReadTool)
+        ));
+        let (cancel, receiver) = tokio::sync::oneshot::channel();
+        cancel.send(()).unwrap();
+        let (session, result) = client.read_cancellable("group:42", &query, receiver).await;
+        assert!(session.is_none());
+        assert!(matches!(result, Err(Problem::Canceled)));
+    }
+
+    #[tokio::test]
+    async fn partial_read_on_connection_loss_discards_session() {
+        let fixture = r#"read -r line
+printf '%s
+' '{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":"2025-03-26","capabilities":{"tools":{}},"serverInfo":{"name":"MNEMOSYNE","version":"0.1.0"}}}'
+read -r line
+read -r line
+printf '%s' '{"jsonrpc":"2.0","id":1'
+"#;
+        let client = Client::launch(command(fixture), REQUEST_TIMEOUT)
+            .await
+            .unwrap();
+        let (_sender, receiver) = tokio::sync::oneshot::channel();
+        let query = crate::research::Query::Collections { start: 0 };
+        let (client, reply) = client.read_cancellable("group:42", &query, receiver).await;
+        assert!(client.is_none());
+        assert!(matches!(reply, Err(Problem::Protocol | Problem::Exited)));
+    }
+
+    #[test]
+    fn approved_backend_location_is_listed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("fixture.jar");
+        fs::write(&path, []).unwrap();
+        let config = Config {
+            jar: path.to_string_lossy().into_owned(),
+            ..Config::default()
+        };
+        assert_eq!(jar_candidates(&config).first(), Some(&path));
     }
 
     #[tokio::test]

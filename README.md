@@ -291,7 +291,7 @@ Text extraction covers text-bearing PDF pages, DOCX body paragraphs and tables, 
 
 ## Native desktop preview
 
-The v0.1.1 development branch adds a Rust and Iced desktop foundation with Nivoryth, Aqua Graphite and Obsidian Graphite. It adapts to narrow tiled windows, offers read-only Linux environment discovery, and manages a private, read-only local MCP session with real connection and library discovery state. The released Java and Python backend continues to serve the full research and maintenance workflows.
+The v0.1.1 development branch adds a Rust and Iced desktop foundation with Nivoryth, Aqua Graphite and Obsidian Graphite. It adapts to narrow tiled windows, offers read-only Linux environment discovery, and manages a private, read-only local MCP session with real connection and library discovery state. The preview includes graphical Secret Service key management, reviewed backend selection, and read-only collection browsing, reference search and duplicate candidates. The released Java and Python backend continues to serve the full research and maintenance workflows.
 
 - [Build and launch on CachyOS](docs/desktop-development.md)
 - [Desktop architecture and credential handling](docs/desktop-architecture.md)

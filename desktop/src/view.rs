@@ -1,3 +1,5 @@
+mod research_view;
+
 use crate::{
     Activity, App, Field, Page, Preference, Ui, backend,
     environment::Status,
@@ -210,23 +212,19 @@ fn sidebar(app: &App, t: Tokens, layout: Layout) -> Element<'_, Ui> {
 fn content(app: &App, t: Tokens, layout: Layout) -> Element<'_, Ui> {
     let body = match app.page {
         Page::Overview => overview(app, t),
-        Page::Libraries => libraries(app, t, layout),
+        Page::Libraries => column![libraries(app, t, layout), research_view::workspace(app, t),]
+            .spacing(12)
+            .into(),
         Page::Connections => connections(app, t),
         Page::Diagnostics => diagnostics(app, t),
         Page::Settings => settings(app, t, layout),
         Page::Setup => environment_setup(app, t),
-        Page::Research => unavailable(
-            "Search, document retrieval and citations are available through the MCP research tools.",
-            t,
-        ),
+        Page::Research => research_view::workspace(app, t),
         Page::Audit => unavailable(
             "Desktop library health reporting is planned. Use MCP to inspect individual library records.",
             t,
         ),
-        Page::Duplicates => unavailable(
-            "Use MCP for duplicate detection and consolidation previews. Applying a plan requires reviewing the changes and providing its exact confirmation.",
-            t,
-        ),
+        Page::Duplicates => research_view::workspace(app, t),
         Page::Evidence => unavailable(
             "Use MCP to preview staged evidence and verify archive bytes, SHA-256 hashes and the compliance index.",
             t,
@@ -406,7 +404,11 @@ fn libraries(app: &App, t: Tokens, layout: Layout) -> Element<'_, Ui> {
                         .width(Fill)
                         .padding([7, 11])
                         .style(move |_| {
-                            t.surface(if index % 2 == 0 { t.panel } else { t.alternate })
+                            t.surface(if index.is_multiple_of(2) {
+                                t.panel
+                            } else {
+                                t.alternate
+                            })
                         }),
                     )
                 });
@@ -442,11 +444,27 @@ fn libraries(app: &App, t: Tokens, layout: Layout) -> Element<'_, Ui> {
                 )
                 .padding([7, 11])
                 .width(Fill)
-                .style(move |_| t.surface(if index % 2 == 0 { t.panel } else { t.alternate })),
+                .style(move |_| {
+                    t.surface(if index.is_multiple_of(2) {
+                        t.panel
+                    } else {
+                        t.alternate
+                    })
+                }),
             )
         },
     );
     panel("Configured libraries", rows, t)
+}
+
+fn picker_style(t: Tokens, status: pick_list::Status) -> pick_list::Style {
+    pick_list::Style {
+        text_color: t.text,
+        placeholder_color: t.secondary,
+        handle_color: t.accent,
+        background: t.control.into(),
+        border: t.control_border(!matches!(status, pick_list::Status::Active)),
+    }
 }
 
 fn permissions(library: &backend::Library) -> &'static str {
@@ -581,13 +599,7 @@ fn settings(app: &App, t: Tokens, layout: Layout) -> Element<'_, Ui> {
         pick_list(Preference::ALL, Some(app.config.theme), Ui::ChooseTheme)
             .text_size(theme::TEXT)
             .padding([6, 8])
-            .style(move |_, status| pick_list::Style {
-                text_color: t.text,
-                placeholder_color: t.secondary,
-                handle_color: t.accent,
-                background: t.control.into(),
-                border: t.control_border(!matches!(status, pick_list::Status::Active)),
-            })
+            .style(move |_, status| picker_style(t, status))
             .into()
     } else {
         Preference::ALL
@@ -684,7 +696,7 @@ fn backend_action(app: &App) -> &'static str {
     match (app.activity, app.client.is_some()) {
         (Some(Activity::Starting), _) => "Cancel startup",
         (Some(Activity::Stopping), _) => "Stopping…",
-        (Some(Activity::Discovering), _) => "Cancel and stop",
+        (Some(Activity::Discovering | Activity::Reading), _) => "Cancel and stop",
         (_, true) => "Stop backend",
         _ => "Start backend",
     }
@@ -694,14 +706,30 @@ fn backend_status(app: &App) -> &'static str {
     match (app.activity, app.client.is_some()) {
         (Some(Activity::Starting), _) => "Backend starting",
         (Some(Activity::Stopping), _) => "Backend stopping",
-        (Some(Activity::Discovering), _) | (_, true) => "Backend ready",
+        (Some(Activity::Discovering | Activity::Reading), _) | (_, true) => "Backend ready",
+        _ if matches!(
+            app.problem,
+            Some(
+                backend::Problem::RoutesMissing
+                    | backend::Problem::Settings
+                    | backend::Problem::CredentialsUnavailable
+            )
+        ) =>
+        {
+            "Setup required"
+        }
         _ if app.problem.is_some() => "Backend unavailable",
         _ => "Backend stopped",
     }
 }
 
 fn backend_color(app: &App, t: Tokens) -> Color {
-    if app.client.is_some() || app.activity == Some(Activity::Discovering) {
+    if app.client.is_some()
+        || matches!(
+            app.activity,
+            Some(Activity::Discovering | Activity::Reading)
+        )
+    {
         t.success
     } else if app
         .problem
@@ -753,6 +781,20 @@ fn environment_setup(app: &App, t: Tokens) -> Element<'_, Ui> {
             ),
             action("Manual settings", t, Some(Ui::Navigate(Page::Settings))),
             action("Connections", t, Some(Ui::Navigate(Page::Connections))),
+            action(backend_action(app), t, backend_control(app)),
+            action(
+                "Check Zotero",
+                t,
+                (app.client.is_some() && app.activity.is_none()).then_some(Ui::Discover)
+            ),
+            action(
+                "Open libraries",
+                t,
+                app.libraries
+                    .iter()
+                    .any(|library| library.read)
+                    .then_some(Ui::Navigate(Page::Libraries))
+            ),
         ]
         .spacing(7)
         .wrap(),
@@ -777,12 +819,15 @@ fn environment_setup(app: &App, t: Tokens) -> Element<'_, Ui> {
         actions,
         list_line("Zotero connection", connection_text, t.secondary, false, t),
     ];
-    if let Some(findings) = &app.environment {
-        for (index, entry) in findings.iter().enumerate() {
+    if let Some(report) = &app.environment {
+        for (index, entry) in report.findings.iter().enumerate() {
             let color = match entry.status {
                 Status::Verified => t.success,
                 Status::Unauthorized => t.warning,
-                Status::Detected | Status::Unavailable => t.secondary,
+                Status::Detected
+                | Status::Unavailable
+                | Status::NotConfigured
+                | Status::External => t.secondary,
             };
             results = results.push(
                 container(
@@ -798,7 +843,13 @@ fn environment_setup(app: &App, t: Tokens) -> Element<'_, Ui> {
                 )
                 .width(Fill)
                 .padding([7, 11])
-                .style(move |_| t.surface(if index % 2 == 0 { t.panel } else { t.alternate })),
+                .style(move |_| {
+                    t.surface(if index.is_multiple_of(2) {
+                        t.panel
+                    } else {
+                        t.alternate
+                    })
+                }),
             );
         }
     }
@@ -814,5 +865,56 @@ fn environment_setup(app: &App, t: Tokens) -> Element<'_, Ui> {
         false,
         t,
     ));
-    panel("Local environment", results, t)
+    let mut candidates = column![
+        text("Review a candidate and save it in Settings before starting the backend.")
+            .size(theme::TEXT)
+            .color(t.secondary)
+    ]
+    .spacing(8);
+    if let Some(report) = &app.environment {
+        for jar in &report.jars {
+            candidates = candidates.push(
+                column![
+                    text(jar.to_string_lossy())
+                        .size(theme::TEXT)
+                        .width(Fill)
+                        .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+                    action("Review this path", t, Some(Ui::ReviewJar(jar.clone()))),
+                ]
+                .spacing(4),
+            );
+        }
+        if report.jars.is_empty() {
+            candidates = candidates
+                .push(text("Use Settings to enter an approved JAR path.").size(theme::SMALL));
+        }
+    }
+    let mut credential = column![
+        text("An inherited ZOTERO_API_KEY takes precedence. The desktop uses its own Secret Service entry on the next backend start.")
+            .size(theme::TEXT).color(t.secondary),
+        text(crate::keyring::ZOTERO_KEYS).size(theme::SMALL).color(t.accent),
+        text_input("Zotero API key", &app.key_input).secure(true).size(theme::TEXT)
+            .padding([6, 8]).style(move |_, status| t.input(status))
+            .on_input_maybe((!app.keyring_busy).then_some(Ui::EditKey)),
+        row![
+            action("Save or replace key", t, (!app.keyring_busy && !app.key_input.is_empty()).then_some(Ui::StoreKey)),
+            action(if app.confirm_key_removal { "Confirm key removal" } else { "Remove stored key" },
+                t, (!app.keyring_busy).then_some(Ui::RemoveKey)),
+            action("Copy Zotero key page URL", t, Some(Ui::CopyKeyPage)),
+        ].spacing(7).wrap(),
+    ].spacing(8);
+    if let Some((message, success)) = app.keyring_message {
+        credential = credential.push(text(message).size(theme::SMALL).color(if success {
+            t.success
+        } else {
+            t.error
+        }));
+    }
+    column![
+        panel("Backend candidates", container(candidates).padding(11), t),
+        panel("Zotero authorization", container(credential).padding(11), t),
+        panel("Local environment", results, t),
+    ]
+    .spacing(12)
+    .into()
 }
