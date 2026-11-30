@@ -2,15 +2,27 @@
 
 The initial target is Linux x86_64. The following commands install stable Rust, Java 21, Maven and native graphics libraries on Arch-based distributions.
 
-```sh
-sudo pacman -S --needed rustup jdk21-openjdk maven python fontconfig ttf-dejavu   wayland libxkbcommon libx11 libxcb libxrandr libxi libxcursor libxinerama libsecret
+```fish
+sudo pacman -S --needed rustup jdk21-openjdk maven python fontconfig ttf-dejavu wayland libxkbcommon libx11 libxcb libxrandr libxi libxcursor libxinerama libsecret
 rustup toolchain install stable --profile minimal --component rustfmt --component clippy
-export JAVA_HOME=/usr/lib/jvm/java-21-openjdk
-export PATH="$JAVA_HOME/bin:$PATH"
-mvn clean verify
-cargo +stable build --workspace --release --locked
-./target/release/mnemosyne-desktop
 ```
+
+Run the following in Fish from the repository checkout. Use the v0.1.1 development branch while PR #10 is under review.
+
+```fish
+set -gx JAVA_HOME /usr/lib/jvm/java-21-openjdk
+fish_add_path "$JAVA_HOME/bin"
+
+git fetch origin
+and git switch feat/desktop-foundation
+and begin
+    test -s target/mnemosyne.jar; or mvn verify
+end
+and rustup run stable cargo build --workspace --release --locked --target-dir target
+and ./target/release/mnemosyne-desktop
+```
+
+`rustup run stable cargo` selects the stable toolchain explicitly, even when `cargo` on PATH is a standalone executable. The build uses `target` explicitly so the launch path matches the build output.
 
 Launch from the checkout to find the default Maven JAR, or set an absolute JAR path in Settings. Configure a numeric library ID, comma-separated group IDs or `auto`, then use Start backend and Check connection. For private reads, use an unlocked Secret Service session (for example GNOME Keyring on Hyprland). Store a read-only test key with the following command.
 
@@ -28,10 +40,10 @@ Wayland requires a running compositor and working native Wayland libraries. X11 
 mvn clean verify
 python3 -m pip install -r requirements-socks.txt
 python3 -B -m unittest discover -s tests
-cargo +stable fmt --all -- --check
-cargo +stable clippy --workspace --all-targets --locked -- -D warnings
-MNEMOSYNE_TEST_BACKEND_JAR="$PWD/target/mnemosyne.jar" cargo +stable test --workspace --locked
-cargo +stable build --workspace --release --locked
+rustup run stable cargo fmt --all -- --check
+rustup run stable cargo clippy --workspace --all-targets --locked -- -D warnings
+MNEMOSYNE_TEST_BACKEND_JAR="$PWD/target/mnemosyne.jar" rustup run stable cargo test --workspace --locked
+rustup run stable cargo build --workspace --release --locked
 ```
 
 Use a virtual environment for Python. The optional Rust environment variable enables a compatibility check against the built Java backend with an isolated process environment and an unreachable loopback proxy. The check uses a synthetic library ID and an empty credential environment. The remaining Rust fixtures use generated local files and shell processes.
