@@ -240,7 +240,7 @@ The Python CLIs also support standalone workflows:
 
 ## Validation
 
-**Version 0.1.0: release candidate, live verification completed.** The following live checks were completed on 29 November 2026 against the deployment of [`4e9d2ee`](https://github.com/Voryalis/mnemosyne/commit/4e9d2eeceba59ddf93c9e62509dbe7fc1fe88c64).
+**Version [0.1.0](https://github.com/Voryalis/mnemosyne/releases/tag/v0.1.0): released, live verification completed.** The following live checks were completed on 29 November 2026 against the deployment of [`4e9d2ee`](https://github.com/Voryalis/mnemosyne/commit/4e9d2eeceba59ddf93c9e62509dbe7fc1fe88c64).
 
 | Check | Result |
 | --- | --- |
@@ -286,6 +286,16 @@ Successful maintenance responses include `diagnosticsVersion` for protocol compa
 ## Scope
 
 Text extraction covers text-bearing PDF pages, DOCX body paragraphs and tables, displayed XLSX cell values, and UTF-8 text formats. OCR, encrypted files, images, embedded objects, Word headers and footnotes are not supported. Attachment reads download and parse the file again, with a 25 MiB attachment limit and a 5 million UTF-16-unit offset ceiling. Linked local files and personal WebDAV storage are outside the Web API file flow. Duplicate candidates do not cross scan windows or libraries. Proxy endpoint authentication and native OAuth are outside the server's scope.
+
+## Native desktop preview
+
+The v0.1.1 development branch adds a Rust and Iced desktop foundation with Nivoryth, Aqua Graphite and Obsidian Graphite. It manages a private, read-only local MCP session and displays real connection and library discovery state. The released Java and Python backend continues to serve the full research and maintenance workflows.
+
+- [Build and launch on CachyOS](docs/desktop-development.md)
+- [Desktop architecture and credential handling](docs/desktop-architecture.md)
+- [Design system and three theme screenshots](docs/design-system.md)
+- [Desktop UI specification](docs/desktop-ui-specification.md)
+- [Performance](docs/performance.md) and [roadmap](ROADMAP.md)
 
 ## Development
 

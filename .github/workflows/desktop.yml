@@ -1,0 +1,32 @@
+name: Native desktop verification
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main, 'feat/desktop-foundation']
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup update stable --no-self-update
+      - run: rustup component add --toolchain stable clippy rustfmt
+      - run: cargo +stable fmt --all -- --check
+      - run: cargo +stable clippy --workspace --all-targets --locked -- -D warnings
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - run: mvn --batch-mode --no-transfer-progress -DskipTests package
+      - run: cargo +stable test --workspace --locked
+        env:
+          MNEMOSYNE_TEST_BACKEND_JAR: ${{ github.workspace }}/target/mnemosyne.jar
+      - run: cargo +stable build --workspace --release --locked

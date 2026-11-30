@@ -1,0 +1,49 @@
+# Desktop development on CachyOS
+
+The initial target is Linux x86_64. On Arch-based systems install stable Rust, Java 21, Maven and native graphics libraries. For example:
+
+```sh
+sudo pacman -S --needed rustup jdk21-openjdk maven python fontconfig ttf-dejavu   wayland libxkbcommon libx11 libxcb libxrandr libxi libxcursor libxinerama libsecret
+rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+export JAVA_HOME=/usr/lib/jvm/java-21-openjdk
+export PATH="$JAVA_HOME/bin:$PATH"
+mvn clean verify
+cargo +stable build --workspace --release --locked
+./target/release/mnemosyne-desktop
+```
+
+Launch from the checkout to find the default Maven JAR, or set an absolute JAR path in Settings. Configure a numeric library ID, comma-separated group IDs or `auto`, then use Start backend and Check connection. For private reads, use an unlocked Secret Service session (for example GNOME Keyring on Hyprland). To store a read-only test key, run:
+
+```sh
+secret-tool store --label='MNEMOSYNE Zotero key' application mnemosyne-desktop credential zotero
+```
+
+Enter the value at the command prompt. An inherited `ZOTERO_API_KEY` takes precedence. The v0.1.1 Settings screen does not collect key material. `MNEMOSYNE_BACKEND_JAR`, `ZOTERO_USER_ID`, `ZOTERO_GROUP_IDS` and `MNEMOSYNE_PROXY` are launch-time fallbacks. Backend settings take effect after restarting the desktop-owned session.
+
+Wayland requires a running compositor and working native Wayland libraries. X11 is enabled and can be selected by launching with `env -u WAYLAND_DISPLAY` from a session with a valid `DISPLAY`. Linux portal theme notifications depend on the installed desktop portal and user session. Windows, macOS and Linux ARM64 remain unverified.
+
+## Verification
+
+```sh
+mvn clean verify
+python3 -m pip install -r requirements-socks.txt
+python3 -B -m unittest discover -s tests
+cargo +stable fmt --all -- --check
+cargo +stable clippy --workspace --all-targets --locked -- -D warnings
+MNEMOSYNE_TEST_BACKEND_JAR="$PWD/target/mnemosyne.jar" cargo +stable test --workspace --locked
+cargo +stable build --workspace --release --locked
+```
+
+Use a virtual environment for Python. The optional Rust environment variable enables a compatibility check against the built Java backend with an isolated process environment and an unreachable loopback proxy. It does not access credentials or a real library. The remaining Rust fixtures use generated local files and shell processes.
+
+To capture all three themes, open Overview in a fresh test profile, capture Nivoryth, press Alt+T for Aqua and again for Obsidian, and capture each with your compositor's window screenshot command. Restart once and confirm it retains the final selection.
+
+## Distribution
+
+Start with a native Linux binary, a desktop entry, the existing Java JAR and matching Python scripts. Resolve system Java 21 and Python 3.10+ through packages; PySocks is optional for SOCKS5 maintenance. An Arch package can declare these dependencies and install runtime resources in standard locations. Evaluate AppImage after testing the system Wayland/X11 libraries and locating the JVM. Windows and macOS need native credential-store adapters, signed packages and platform verification. Keep development tools out of runtime bundles, and advertise measured bundle size when packaging is implemented.
+
+## Dependencies and audit
+
+Iced 0.14 supplies the native widgets, Tiny Skia renderer, X11 and Wayland integration, and Linux theme notifications. Tokio 1 handles timed IPC and child supervision. Serde and serde_json provide typed settings and MCP frames. Tracing supplies diagnostic records. Tempfile handles atomic settings replacement and URL validates proxy endpoints. Secret Service uses the host's `secret-tool` client and OS credential service. The foundation has no local database.
+
+RustSec `cargo audit` against advisory database `05e4504` reported no vulnerability-class advisories. It reported four unmaintained transitive packages (`ttf-parser`, `zbus_names`, `zvariant`, `zvariant_derive`) and one unsoundness warning for `lru` in the optional wgpu dependency graph. `cargo tree -i lru` and `cargo tree -i iced_wgpu` show neither in the supported Linux software-renderer build. Recheck those warnings before activating wgpu or adding another platform.
