@@ -4,7 +4,7 @@ The engineering targets for an optimized build on the primary Linux workstation 
 
 ## Renderer
 
-The Iced build uses Tiny Skia over native software presentation on X11 and Wayland. Its gradients, line icons and compact static tables fit the software renderer without graphics-driver initialization. The hardware option uses wgpu, a GPU device and a larger runtime dependency stack, which may become a better fit once paginated document rendering is measured. This milestone evaluates the options by feature footprint and exercises Tiny Skia. It does not contain a hardware-versus-software timing comparison.
+The Iced build uses Tiny Skia over native software presentation on X11 and Wayland. Its gradients, line icons and compact static tables fit the software renderer without graphics-driver initialization. The hardware option uses wgpu, a GPU device and a larger runtime dependency stack, which may become a better fit once paginated document rendering is measured. This milestone evaluates the options by feature footprint and measures Tiny Skia. Comparative timing remains open.
 
 Idle frames are event-driven. The application opens a window before it starts Java, and it starts Java only on request. Desktop Tokio uses one worker and at most two transient blocking threads for filesystem operations. The only periodic desktop health check runs while an owned session is ready. System theme changes arrive as events.
 
@@ -14,13 +14,13 @@ Idle frames are event-driven. The application opens a window before it starts Ja
 2. On X11, install `xdotool` and run `python3 desktop/tools/measure-x11.py ./target/release/mnemosyne-desktop` for first and warm mapping times, RSS, PSS and idle CPU in an isolated profile. For manual probing, run `./target/release/mnemosyne-desktop &` and save its PID. Measure process launch to first mapped window on X11, or to first compositor frame with the compositor profiler on Wayland. Report several first launches and warm repeats separately. State whether the filesystem cache was cleared.
 3. Run `grep -E '^(Rss|Pss):' /proc/$PID/smaps_rollup` and `pidstat -p "$PID" 1 30`. Report RSS, PSS, average CPU and the sample duration after the window settles. Check the process tree using `pstree -p "$PID"`.
 4. Start a desktop-owned backend with a synthetic isolated configuration. Measure the Java child the same way. For Python, run a standalone disposable-group maintenance preview and capture the worker while it is active. Repeat separately for an optional test tunnel. Sum PSS across sampled processes for combined proportional memory.
-5. Profile window resize, theme switching, scrolling and search or discovery as those operations exist. On Wayland use the compositor's frame timing tool; X11 window enumeration measures mapping, not frame time. Record 95th-percentile time and missed frames where the capture tool exposes them.
+5. Profile window resize, theme switching, scrolling and search or discovery as those operations exist. On Wayland use the compositor's frame timing tool; Use X11 window enumeration for mapping time and a separate frame profiler for rendering. Record 95th-percentile time and missed frames where the capture tool exposes them.
 
 The release build has no embedded browser. Capture data from an isolated profile with synthetic or no library credentials.
 
 ## Observed baseline
 
-Measured on 30 November 2026 with an optimized x86_64 build on Debian 13, an Intel Xeon Platinum 8573C host and a two-CPU container quota. Xvfb ran at 1440 × 960 with 1× scaling and Tiny Skia. The first launch used a fresh profile; OS file caches were left intact.
+Measured on 30 November 2026 with an optimized x86_64 build on Debian 13, an Intel Xeon Platinum 8573C host and a two-CPU container quota. Xvfb ran at 1440 × 960 with 1× scaling and Tiny Skia. The first launch used a fresh profile with OS file caches intact.
 
 | Measurement | Observed |
 | --- | --- |

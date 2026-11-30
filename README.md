@@ -240,7 +240,9 @@ The Python CLIs also support standalone workflows:
 
 ## Validation
 
-**Version [0.1.0](https://github.com/Voryalis/mnemosyne/releases/tag/v0.1.0): released, live verification completed.** The following live checks were completed on 29 November 2026 against the deployment of [`4e9d2ee`](https://github.com/Voryalis/mnemosyne/commit/4e9d2eeceba59ddf93c9e62509dbe7fc1fe88c64).
+**Version 0.1.0 is released and live verification is complete.** [Release](https://github.com/Voryalis/mnemosyne/releases/tag/v0.1.0)
+
+The following live checks were completed on 29 November 2026 against the deployment of [`4e9d2ee`](https://github.com/Voryalis/mnemosyne/commit/4e9d2eeceba59ddf93c9e62509dbe7fc1fe88c64).
 
 | Check | Result |
 | --- | --- |

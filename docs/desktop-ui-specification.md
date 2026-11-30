@@ -8,14 +8,14 @@ MNEMOSYNE uses a compositor-managed window with a compact toolbar, sidebar, scro
 | Sidebar | Workspace, Maintenance and System sections with original line icons and a selected row |
 | Overview | Actual backend version when connected, local MCP status, Zotero check status, access mode and readable library count after successful discovery |
 | Libraries | Name, alias and permissions reported by the current session |
-| Research and maintenance | Explanations and prerequisites for the future desktop workflows; released MCP tools continue to serve these tasks |
+| Research and maintenance | Explanations and prerequisites for future desktop workflows. The released MCP tools continue to serve these tasks. |
 | Connections | JAR availability, managed process controls and a Zotero discovery check |
 | Diagnostics | Latest bounded code, remediation and key bindings |
 | Settings | Instant theme switching and editable JAR, library and proxy settings |
 | Status bar | Backend state, Zotero discovery state, access mode and desktop version |
 
-Alt+↑ and Alt+↓ navigate pages, Alt+T cycles themes and system mode, Alt+B starts, cancels or stops the owned backend, Alt+R checks Zotero, Alt+J rechecks the JAR, Alt+S opens Settings and Alt+D opens Diagnostics. In Settings, Tab and Shift+Tab advance or reverse field focus, and Enter saves backend settings. Some compositors reserve global shortcuts; use the corresponding window controls where they intercept a key.
+Alt+↑ and Alt+↓ navigate pages, Alt+T cycles themes and system mode, Alt+B starts, cancels or stops the owned backend, Alt+R checks Zotero, Alt+J rechecks the JAR, Alt+S opens Settings and Alt+D opens Diagnostics. In Settings, Tab and Shift+Tab advance or reverse field focus, and Enter saves backend settings. Use the corresponding window controls if your compositor reserves a shortcut.
 
-Acceptance requires an X11 or Wayland window with usable scrolling on resize, three visibly distinct palettes with the same UI geometry, legible state labels, visible field focus and a durable theme preference. Screen-reader behavior and compositor-specific shortcut conflicts need platform validation. Native compositor window borders, close actions and scaling remain platform-managed.
+Acceptance requires an X11 or Wayland window with usable scrolling on resize, three visibly distinct palettes with the same UI geometry, legible state labels, visible field focus and a durable theme preference. The X11 smoke check covered keyboard entry and saving at 750 × 550, then displayed a synthetic connection failure in Diagnostics. Screen-reader behavior and compositor-specific shortcut conflicts need platform validation. Native compositor window borders, close actions and scaling remain platform-managed.
 
 Actual application captures for all three palettes are collected in the [design system](design-system.md).
