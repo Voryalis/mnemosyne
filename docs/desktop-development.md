@@ -15,6 +15,7 @@ fish_add_path "$JAVA_HOME/bin"
 
 git fetch origin
 and git switch feat/desktop-foundation
+and git pull --ff-only origin feat/desktop-foundation
 and begin
     test -s target/mnemosyne.jar; or mvn verify
 end

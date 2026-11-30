@@ -42,12 +42,12 @@ def measure(binary, idle_seconds):
     samples = []
     with tempfile.TemporaryDirectory(prefix="mnemosyne-benchmark-") as profile:
         environment = os.environ.copy()
-        for key in ("ZOTERO_API_KEY", "WAYLAND_DISPLAY", "MNEMOSYNE_HTTP_TOKEN"):
+        for key in ("ZOTERO_API_KEY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "MNEMOSYNE_HTTP_TOKEN"):
             environment.pop(key, None)
         environment["XDG_CONFIG_HOME"] = profile
         for iteration in range(4):
             started = time.perf_counter()
-            process = subprocess.Popen([binary], env=environment, stdin=subprocess.DEVNULL)
+            process = subprocess.Popen([binary, "--display-backend", "x11"], env=environment, stdin=subprocess.DEVNULL)
             try:
                 samples.append(window_latency(process, started))
                 if iteration == 0:

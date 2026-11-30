@@ -41,3 +41,13 @@ In a 1060 × 702 Aqua Graphite window at 1× scale, nested Weston 14.0.2 present
 The 120 residual pixels were small color differences around icon strokes. The cache eliminated those differences in this test. The larger Hyprland background corruption and the roles of Hyprland's compositor path and fractional scaling still need an on-system retest. RSS samples include the GUI only.
 
 The desktop retains Tiny Skia on both display backends. Consider a wgpu experiment if the Hyprland reproduction persists and needs a renderer comparison. Audit the active dependency graph, including the previously flagged optional `lru` dependency, and compare settled GUI RSS, PSS and startup on the same hardware before considering a renderer change. [Dependency notes](desktop-development.md#dependencies-and-audit)
+
+## Sprint interaction probe
+
+`desktop/tools/hover-probe.py` captures a parked baseline, toolbar and sidebar hover transitions, input hover, theme dropdown open and close, and environment scrolling followed by a return to the top. Use a disconnected synthetic profile, a 640 × 720 logical window, collapsed navigation, and the numeric X11 window ID from `xwininfo` in place of the example ID. For a native Wayland client under nested Weston, target the outer Weston's X11 window. The harness uses xdotool and ImageMagick.
+
+```sh
+python3 desktop/tools/hover-probe.py 0x3800001 /tmp/mnemosyne-hover --scale 1
+```
+
+The sprint exercised all three themes at X11 1× and 1.25×, native Wayland under nested Weston at 1× and 2×, and XWayland under nested Weston at 1×. Exact comparison found residual edge pixels after interaction. At ImageMagick's 1% tolerance, at most 14 pixels remained in any compared frame, with the largest residual in X11 1.25× scroll cases. On native Weston, hover and closed-menu comparisons returned to baseline in all six theme and scale pairs. The XWayland sample had at most five edge pixels above the 1% tolerance. The probe rejects cropped frames while the nested window is settling. The Wayland traces showed full buffer damage requests and reused shared-memory buffers. This continued to support a distinction between client-side incremental rasterization and compositor-side presentation. The broad reported Hyprland corruption remains a local reproduction requirement. The sprint's evidence supports keeping Tiny Skia and the explicit XWayland workaround.

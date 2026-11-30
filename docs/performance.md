@@ -33,3 +33,17 @@ Measured on 30 November 2026 with an optimized x86_64 build on Debian 13, an Int
 | Optimized GUI executable | Approximately 17 MiB, excluding backend and runtimes |
 
 All three themes switched in the same window. Restarting after choosing Obsidian restored the same appearance, and the real Java backend reported v0.1.0 before it shut down on request. The benchmark used a synthetic library ID and an unreachable loopback proxy. Python and tunnel processes were inactive. Frame time, cold disk startup, compositor behavior and primary-workstation targets remain to be measured on CachyOS or Hyprland.
+
+## Sprint measurements
+
+The optimized sprint build was measured on the same Debian 13 Xvfb environment with Tiny Skia. `desktop/tools/measure-x11.py` used a fresh profile, an explicit X11 launch, visible-window polling, and a 30-second idle interval. The kernel filesystem caches stayed intact. A separate GUI run started the Java backend with a synthetic route and an unreachable loopback proxy, sampled both processes, then stopped the owned session.
+
+| Measurement | Observed |
+| --- | --- |
+| First window mapping / three subsequent starts | 115 ms / 46, 39 and 33 ms |
+| Idle GUI RSS / PSS | 16,604 / 9,546 KiB |
+| Idle GUI CPU | 0.00% of one logical CPU over 30 seconds |
+| GUI RSS / PSS with the owned Java session | 16,924 / 14,406 KiB |
+| Java 21 backend RSS / PSS | 121,436 / 119,974 KiB |
+
+The GUI exercised bounded discovery and research with synthetic responses, including cancellation while waiting for a response. The fixture validates responsiveness and process cleanup qualitatively. These results leave live network latency, compositor frame pacing, and CachyOS RSS to local verification.

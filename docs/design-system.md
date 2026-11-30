@@ -21,3 +21,5 @@ The screenshots show the same overview and disconnected backend state, rendered 
 | Nivoryth | Aqua Graphite | Obsidian Graphite |
 | --- | --- | --- |
 | [View screenshot](screenshots/nivoryth.png) | [View screenshot](screenshots/aqua-graphite.png) | [View screenshot](screenshots/obsidian-graphite.png) |
+
+The narrow Research screenshot shows actual desktop rendering with a synthetic reference. It exercises the compact toolbar, collapsed navigation, copyable source metadata and reference actions in a 640 × 720 window. [Narrow Research screenshot](screenshots/research-narrow.png)
