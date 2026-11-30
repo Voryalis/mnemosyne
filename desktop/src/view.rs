@@ -1,47 +1,71 @@
 use crate::{
     Activity, App, Field, Page, Preference, Ui, backend,
+    environment::Status,
     icons::{Icon, icon},
+    layout::Layout,
     theme::{self, Tokens},
 };
 use iced::{
     Alignment, Color, Element, Fill, font,
     widget::{
-        Button, Column, Row, button, column, container, row, rule, scrollable, text, text_input,
+        Button, Column, Row, button, column, container, pick_list, row, rule, scrollable, text,
+        text_input, tooltip,
     },
 };
 
 pub fn view(app: &App) -> Element<'_, Ui> {
     let t = app.palette();
+    let layout = app.layout();
+    let narrow = layout.narrow();
+    let toolbar_settings: Element<'_, Ui> = if narrow {
+        tooltip(
+            button(icon(Icon::Settings, t.accent, 15))
+                .padding([7, 8])
+                .on_press(Ui::Navigate(Page::Settings))
+                .style(move |_, state| t.button(state, false, false)),
+            container(text("Settings · Alt+S").size(theme::SMALL))
+                .padding(4)
+                .style(move |_| t.surface(t.panel)),
+            tooltip::Position::Bottom,
+        )
+        .into()
+    } else {
+        action("Settings", t, Some(Ui::Navigate(Page::Settings))).into()
+    };
     let toolbar = container(
         row![
             icon(Icon::Mark, t.accent, 22),
             heading("MNEMOSYNE", 15),
             iced::widget::Space::new().width(Fill),
             action(
-                "Check connection",
+                if narrow {
+                    "Check Zotero"
+                } else {
+                    "Check connection"
+                },
                 t,
                 (app.client.is_some() && app.activity.is_none()).then_some(Ui::Discover)
             ),
             action(backend_action(app), t, backend_control(app)),
-            action("Settings", t, Some(Ui::Navigate(Page::Settings))),
+            toolbar_settings,
         ]
         .align_y(Alignment::Center)
-        .spacing(8),
+        .spacing(if narrow { 5 } else { 8 }),
     )
     .height(theme::TOOLBAR)
     .width(Fill)
-    .padding([0, 13])
+    .padding([0, if layout == Layout::Wide { 13 } else { 8 }])
     .align_y(Alignment::Center)
     .style(move |_| t.toolbar());
     let middle = row![
-        sidebar(app, t),
+        sidebar(app, t, layout),
         rule::vertical(1).style(move |_| iced::widget::rule::Style {
             color: t.border,
             radius: 0.0.into(),
             fill_mode: rule::FillMode::Full,
             snap: true
         }),
-        content(app, t)
+        content(app, t, layout)
     ]
     .height(Fill);
     let status = container(
@@ -50,7 +74,7 @@ pub fn view(app: &App) -> Element<'_, Ui> {
                 .size(theme::SMALL)
                 .color(backend_color(app, t)),
             text("│").size(theme::SMALL).color(t.strong_border),
-            text(zotero_status(app))
+            text(zotero_status(app, narrow))
                 .size(theme::SMALL)
                 .color(t.secondary),
             iced::widget::Space::new().width(Fill),
@@ -93,67 +117,104 @@ fn divider(t: Tokens) -> Element<'static, Ui> {
 }
 
 fn action(label: &str, t: Tokens, on_press: Option<Ui>) -> Button<'_, Ui> {
-    button(text(label).size(theme::TEXT))
-        .height(theme::CONTROL)
-        .padding([6, 10])
-        .on_press_maybe(on_press)
-        .style(move |_, status| t.button(status, false, false))
+    button(
+        text(label)
+            .size(theme::TEXT)
+            .wrapping(iced::widget::text::Wrapping::None),
+    )
+    .clip(true)
+    .height(theme::CONTROL)
+    .padding([6, 10])
+    .on_press_maybe(on_press)
+    .style(move |_, status| t.button(status, false, false))
 }
 
-fn sidebar(app: &App, t: Tokens) -> Element<'_, Ui> {
+fn sidebar(app: &App, t: Tokens, layout: Layout) -> Element<'_, Ui> {
+    let icons_only = layout.narrow() && !app.sidebar_expanded;
     let sections = [
         ("WORKSPACE", &Page::ALL[..3]),
         ("MAINTENANCE", &Page::ALL[3..7]),
         ("SYSTEM", &Page::ALL[7..]),
     ];
-    let groups = sections
-        .into_iter()
-        .fold(Column::new().spacing(16), |groups, (label, pages)| {
-            let items = pages.iter().fold(Column::new().spacing(2), |items, &page| {
-                let selected = app.page == page;
-                items.push(
-                    button(
-                        row![
-                            icon(
-                                page.icon(),
-                                if selected { t.selected_text } else { t.accent },
-                                15
-                            ),
-                            text(page.title()).size(theme::TEXT),
-                        ]
-                        .spacing(8)
-                        .align_y(Alignment::Center),
-                    )
-                    .width(Fill)
-                    .height(theme::CONTROL)
-                    .padding([6, 8])
-                    .on_press_with(move || Ui::Navigate(page))
-                    .style(move |_, status| t.button(status, selected, true)),
-                )
-            });
-            groups.push(
-                column![
-                    container(heading(label, theme::SMALL).color(t.secondary)).padding([3, 8]),
-                    items,
-                ]
-                .spacing(3),
+    let mut groups = Column::new().spacing(if icons_only { 8 } else { 13 });
+    if layout.narrow() {
+        let label = if icons_only {
+            "Expand navigation · Alt+M"
+        } else {
+            "Collapse navigation · Alt+M"
+        };
+        groups = groups.push(tooltip(
+            action(
+                if icons_only { "»" } else { "« Collapse" },
+                t,
+                Some(Ui::ToggleSidebar),
             )
-        });
+            .width(Fill),
+            container(text(label).size(theme::SMALL))
+                .padding(4)
+                .style(move |_| t.surface(t.panel)),
+            tooltip::Position::Right,
+        ));
+    }
+    for (label, pages) in sections {
+        let mut group = Column::new().spacing(2);
+        if !icons_only {
+            group = group
+                .push(container(heading(label, theme::SMALL).color(t.secondary)).padding([3, 5]));
+        }
+        for &page in pages {
+            let selected = app.page == page;
+            let mut content = row![icon(
+                page.icon(),
+                if selected { t.selected_text } else { t.accent },
+                15
+            )]
+            .spacing(7)
+            .align_y(Alignment::Center);
+            if !icons_only {
+                content = content.push(
+                    text(page.title())
+                        .size(theme::TEXT)
+                        .wrapping(iced::widget::text::Wrapping::None),
+                );
+            }
+            let item = button(content)
+                .width(Fill)
+                .height(theme::CONTROL)
+                .padding([6, if icons_only { 10 } else { 5 }])
+                .clip(true)
+                .on_press(Ui::Navigate(page))
+                .style(move |_, status| t.button(status, selected, true));
+            if icons_only {
+                group = group.push(tooltip(
+                    item,
+                    container(text(page.title()).size(theme::SMALL))
+                        .padding(4)
+                        .style(move |_| t.surface(t.panel)),
+                    tooltip::Position::Right,
+                ));
+            } else {
+                group = group.push(item);
+            }
+        }
+        groups = groups.push(group);
+    }
     container(scrollable(groups).height(Fill))
-        .width(theme::SIDEBAR)
+        .width(layout.sidebar(app.sidebar_expanded))
         .height(Fill)
-        .padding([13, 9])
+        .padding([8, if layout == Layout::Wide { 9 } else { 5 }])
         .style(move |_| t.surface(t.sidebar))
         .into()
 }
 
-fn content(app: &App, t: Tokens) -> Element<'_, Ui> {
+fn content(app: &App, t: Tokens, layout: Layout) -> Element<'_, Ui> {
     let body = match app.page {
         Page::Overview => overview(app, t),
-        Page::Libraries => libraries(app, t),
+        Page::Libraries => libraries(app, t, layout),
         Page::Connections => connections(app, t),
         Page::Diagnostics => diagnostics(app, t),
-        Page::Settings => settings(app, t),
+        Page::Settings => settings(app, t, layout),
+        Page::Setup => environment_setup(app, t),
         Page::Research => unavailable(
             "Search, document retrieval and citations are available through the MCP research tools.",
             t,
@@ -178,7 +239,7 @@ fn content(app: &App, t: Tokens) -> Element<'_, Ui> {
     scrollable(
         column![heading(app.page.title(), 25), body]
             .spacing(16)
-            .padding(22)
+            .padding(layout.padding())
             .width(Fill),
     )
     .width(Fill)
@@ -217,7 +278,7 @@ fn list_line<'a>(
     t: Tokens,
 ) -> Element<'a, Ui> {
     let line = row![
-        container(text(label).size(theme::TEXT).color(t.secondary)).width(190),
+        container(text(label).size(theme::TEXT).color(t.secondary)).width(142),
         text(value.into())
             .size(theme::TEXT)
             .color(value_color)
@@ -227,8 +288,7 @@ fn list_line<'a>(
     .spacing(10);
     container(line)
         .width(Fill)
-        .height(32)
-        .padding([6, 11])
+        .padding([7, 11])
         .style(move |_| t.surface(if alternate { t.alternate } else { t.panel }))
         .into()
 }
@@ -247,7 +307,13 @@ fn overview(app: &App, t: Tokens) -> Element<'_, Ui> {
             true,
             t
         ),
-        list_line("Zotero connectivity", zotero_status(app), t.text, false, t),
+        list_line(
+            "Zotero connectivity",
+            zotero_status(app, false),
+            t.text,
+            false,
+            t
+        ),
         list_line("Access mode", "Read-only", t.text, true, t),
         list_line(
             "Discovered libraries",
@@ -290,7 +356,12 @@ fn overview(app: &App, t: Tokens) -> Element<'_, Ui> {
             container(
                 column![
                     text(explanation).size(theme::TEXT).color(t.secondary),
-                    next_action,
+                    row![
+                        next_action,
+                        action("Environment setup", t, Some(Ui::Navigate(Page::Setup))),
+                    ]
+                    .spacing(8)
+                    .wrap(),
                 ]
                 .spacing(12)
             )
@@ -302,7 +373,7 @@ fn overview(app: &App, t: Tokens) -> Element<'_, Ui> {
     .into()
 }
 
-fn libraries(app: &App, t: Tokens) -> Element<'_, Ui> {
+fn libraries(app: &App, t: Tokens, layout: Layout) -> Element<'_, Ui> {
     if app.discovery != Some(true) || app.libraries.is_empty() {
         let message = if app.discovery == Some(true) {
             "Discovery returned no configured libraries."
@@ -314,6 +385,32 @@ fn libraries(app: &App, t: Tokens) -> Element<'_, Ui> {
             container(text(message).size(theme::TEXT).color(t.secondary)).padding(12),
             t,
         );
+    }
+    if layout.narrow() {
+        let items =
+            app.libraries
+                .iter()
+                .enumerate()
+                .fold(Column::new(), |items, (index, library)| {
+                    items.push(
+                        container(
+                            column![
+                                text(&library.name).size(theme::TEXT).width(Fill),
+                                text(format!("{}  ·  {}", library.alias, permissions(library)))
+                                    .size(theme::SMALL)
+                                    .color(t.secondary)
+                                    .width(Fill),
+                            ]
+                            .spacing(3),
+                        )
+                        .width(Fill)
+                        .padding([7, 11])
+                        .style(move |_| {
+                            t.surface(if index % 2 == 0 { t.panel } else { t.alternate })
+                        }),
+                    )
+                });
+        return panel("Configured libraries", items, t);
     }
     let header = row![
         heading("Library", theme::TEXT).width(Fill),
@@ -328,11 +425,6 @@ fn libraries(app: &App, t: Tokens) -> Element<'_, Ui> {
                 .style(move |_| t.surface(t.control)),
         ],
         |rows, (index, library)| {
-            let permission = match (library.read, library.write) {
-                (true, true) => "Read and write",
-                (true, false) => "Read only",
-                _ => "Unavailable",
-            };
             rows.push(
                 container(
                     row![
@@ -341,7 +433,7 @@ fn libraries(app: &App, t: Tokens) -> Element<'_, Ui> {
                             .size(theme::TEXT)
                             .width(120)
                             .color(t.secondary),
-                        text(permission)
+                        text(permissions(library))
                             .size(theme::TEXT)
                             .width(120)
                             .color(t.secondary),
@@ -355,6 +447,14 @@ fn libraries(app: &App, t: Tokens) -> Element<'_, Ui> {
         },
     );
     panel("Configured libraries", rows, t)
+}
+
+fn permissions(library: &backend::Library) -> &'static str {
+    match (library.read, library.write) {
+        (true, true) => "Read and write",
+        (true, false) => "Read only",
+        _ => "Unavailable",
+    }
 }
 
 fn connections(app: &App, t: Tokens) -> Element<'_, Ui> {
@@ -374,7 +474,13 @@ fn connections(app: &App, t: Tokens) -> Element<'_, Ui> {
                 true,
                 t
             ),
-            list_line("Zotero discovery", zotero_status(app), t.text, false, t),
+            list_line(
+                "Zotero discovery",
+                zotero_status(app, false),
+                t.text,
+                false,
+                t
+            ),
             container(
                 Row::new()
                     .push(action("Check JAR", t, (!app.probing).then_some(Ui::Probe)))
@@ -385,6 +491,7 @@ fn connections(app: &App, t: Tokens) -> Element<'_, Ui> {
                         (app.activity.is_none() && app.client.is_some()).then_some(Ui::Discover)
                     ))
                     .spacing(8)
+                    .wrap()
             )
             .padding(11),
         ],
@@ -469,21 +576,42 @@ fn diagnostics(app: &App, t: Tokens) -> Element<'_, Ui> {
     .into()
 }
 
-fn settings(app: &App, t: Tokens) -> Element<'_, Ui> {
-    let buttons = Preference::ALL
-        .into_iter()
-        .fold(Row::new().spacing(6), |items, preference| {
-            items.push(
-                button(text(preference.to_string()).size(theme::TEXT))
+fn settings(app: &App, t: Tokens, layout: Layout) -> Element<'_, Ui> {
+    let choices: Element<'_, Ui> = if layout.narrow() {
+        pick_list(Preference::ALL, Some(app.config.theme), Ui::ChooseTheme)
+            .text_size(theme::TEXT)
+            .padding([6, 8])
+            .style(move |_, status| pick_list::Style {
+                text_color: t.text,
+                placeholder_color: t.secondary,
+                handle_color: t.accent,
+                background: t.control.into(),
+                border: t.control_border(!matches!(status, pick_list::Status::Active)),
+            })
+            .into()
+    } else {
+        Preference::ALL
+            .into_iter()
+            .fold(Row::new().spacing(6), |items, preference| {
+                items.push(
+                    button(
+                        text(preference.to_string())
+                            .size(theme::TEXT)
+                            .wrapping(iced::widget::text::Wrapping::None),
+                    )
                     .height(theme::CONTROL)
                     .padding([6, 8])
-                    .on_press_with(move || Ui::ChooseTheme(preference))
+                    .clip(true)
+                    .on_press(Ui::ChooseTheme(preference))
                     .style(move |_, status| {
                         t.button(status, preference == app.config.theme, false)
                     }),
-            )
-        });
-    let appearance = panel("Appearance", container(buttons).padding(11), t);
+                )
+            })
+            .wrap()
+            .into()
+    };
+    let appearance = panel("Appearance", container(choices).padding(11), t);
     let fields = [
         (
             "Backend JAR",
@@ -513,19 +641,23 @@ fn settings(app: &App, t: Tokens) -> Element<'_, Ui> {
     let inputs = fields.into_iter().fold(
         Column::new().spacing(8),
         |items, (label, hint, value, field)| {
-            items.push(
-                row![
-                    text(label).size(theme::TEXT).color(t.secondary).width(125),
-                    text_input(hint, value)
-                        .size(theme::TEXT)
-                        .padding([6, 8])
-                        .on_input(move |value| Ui::Edit(field, value))
-                        .on_submit(Ui::Save)
-                        .style(move |_, status| t.input(status)),
-                ]
-                .align_y(Alignment::Center)
-                .spacing(10),
-            )
+            let label = text(label).size(theme::TEXT).color(t.secondary);
+            let field = text_input(hint, value)
+                .size(theme::TEXT)
+                .padding([6, 8])
+                .width(Fill)
+                .on_input(move |value| Ui::Edit(field, value))
+                .on_submit(Ui::Save)
+                .style(move |_, status| t.input(status));
+            if layout.narrow() {
+                items.push(column![label, field].spacing(4))
+            } else {
+                items.push(
+                    row![label.width(125), field]
+                        .align_y(Alignment::Center)
+                        .spacing(10),
+                )
+            }
         },
     );
     let mut details = column![
@@ -581,16 +713,106 @@ fn backend_color(app: &App, t: Tokens) -> Color {
     }
 }
 
-fn zotero_status(app: &App) -> &'static str {
+fn zotero_status(app: &App, compact: bool) -> &'static str {
     if app.activity == Some(Activity::Discovering) {
         return "Checking Zotero";
     }
     match app.discovery {
         Some(true) if app.libraries.iter().any(|library| library.read) => {
-            "Zotero discovery verified"
+            if compact {
+                "Zotero verified"
+            } else {
+                "Zotero discovery verified"
+            }
         }
+        Some(true) if compact => "No readable grants",
         Some(true) => "No readable library grants confirmed",
+        Some(false) if compact => "Zotero unavailable",
         Some(false) => "Zotero discovery unavailable",
         None => "Zotero not checked",
     }
+}
+
+fn environment_setup(app: &App, t: Tokens) -> Element<'_, Ui> {
+    let notice = if app.environment_scanning {
+        "Checking standard installation locations and registered runtimes…"
+    } else {
+        "Review the local environment, then use Settings to choose a backend and Connections to verify it."
+    };
+    let actions = container(
+        row![
+            action(
+                "Rescan",
+                t,
+                (!app.environment_scanning).then_some(Ui::ScanEnvironment)
+            ),
+            action(
+                "Prepare automatic library routes",
+                t,
+                Some(Ui::PrepareAutomaticRoutes)
+            ),
+            action("Manual settings", t, Some(Ui::Navigate(Page::Settings))),
+            action("Connections", t, Some(Ui::Navigate(Page::Connections))),
+        ]
+        .spacing(7)
+        .wrap(),
+    )
+    .padding([0, 11]);
+    let connection = match app.discovery {
+        Some(true) if app.libraries.iter().any(|library| library.read) => Some(Status::Verified),
+        Some(true) => Some(Status::Unauthorized),
+        Some(false) => Some(Status::Unavailable),
+        None if app.problem == Some(backend::Problem::CredentialsUnavailable) => {
+            Some(Status::Unauthorized)
+        }
+        None => None,
+    };
+    let connection_text = if app.activity == Some(Activity::Discovering) {
+        "Checking Zotero"
+    } else {
+        connection.map_or("Zotero not checked", Status::label)
+    };
+    let mut results = column![
+        container(text(notice).size(theme::TEXT).color(t.secondary)).padding(11),
+        actions,
+        list_line("Zotero connection", connection_text, t.secondary, false, t),
+    ];
+    if let Some(findings) = &app.environment {
+        for (index, entry) in findings.iter().enumerate() {
+            let color = match entry.status {
+                Status::Verified => t.success,
+                Status::Unauthorized => t.warning,
+                Status::Detected | Status::Unavailable => t.secondary,
+            };
+            results = results.push(
+                container(
+                    column![
+                        row![
+                            heading(entry.component, theme::TEXT).width(Fill),
+                            text(entry.status.label()).size(theme::SMALL).color(color),
+                        ]
+                        .spacing(6),
+                        text(entry.detail).size(theme::SMALL).color(t.secondary),
+                    ]
+                    .spacing(3),
+                )
+                .width(Fill)
+                .padding([7, 11])
+                .style(move |_| t.surface(if index % 2 == 0 { t.panel } else { t.alternate })),
+            );
+        }
+    }
+    let appearance = match app.mode {
+        iced::theme::Mode::Light => "Light preference detected",
+        iced::theme::Mode::Dark => "Dark preference detected",
+        _ => "System preference unavailable",
+    };
+    results = results.push(list_line(
+        "System appearance",
+        appearance,
+        t.secondary,
+        false,
+        t,
+    ));
+    panel("Local environment", results, t)
 }

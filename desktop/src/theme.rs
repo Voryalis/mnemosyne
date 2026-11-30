@@ -101,7 +101,6 @@ const OBSIDIAN: Tokens = Tokens {
 pub const TEXT: u32 = 13;
 pub const SMALL: u32 = 12;
 pub const TOOLBAR: u32 = 48;
-pub const SIDEBAR: u32 = 213;
 pub const STATUS: u32 = 29;
 pub const CONTROL: u32 = 29;
 

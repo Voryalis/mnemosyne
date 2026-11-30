@@ -18,6 +18,7 @@ pub enum Icon {
     Connections,
     Diagnostics,
     Settings,
+    Setup,
 }
 
 struct Drawing(Icon, Color);
@@ -144,6 +145,10 @@ impl Drawing {
                     (4., 6.),
                 ],
                 &[(8., 11.), (8., 14.)],
+            ],
+            Icon::Setup => &[
+                &[(2., 2.), (14., 2.), (14., 14.), (2., 14.), (2., 2.)],
+                &[(5., 8.), (7., 10.), (11., 6.)],
             ],
             Icon::Diagnostics => &[&[
                 (1., 9.),

@@ -7,7 +7,7 @@ The source of truth is `desktop/src/theme.rs`. The Nivoryth palette preserves th
 | Component | Shared geometry and style |
 | --- | --- |
 | Toolbar | 48 logical pixels, linear metallic gradient and one-pixel separator |
-| Sidebar | 213 logical pixels, compact 29-pixel controls with text labels and 15-pixel original vector icons |
+| Sidebar | 48, 174 or 213 logical pixels by breakpoint, compact 29-pixel controls with text labels and 15-pixel original vector icons |
 | Workspace | Scrollable panels, thin rules, 3-pixel corners and alternating table rows |
 | Text | 13-pixel interface text, 12-pixel secondary labels and restrained screen titles |
 | Status bar | 29 logical pixels and explicit technical status labels |

@@ -1,0 +1,365 @@
+use crate::{backend, config::Config};
+use std::{
+    env, fs,
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+    process::Stdio,
+    time::{Duration, Instant},
+};
+use tokio::{io::AsyncReadExt, process::Command, time::timeout};
+
+#[derive(Clone, Copy)]
+pub enum Status {
+    Detected,
+    Verified,
+    Unavailable,
+    Unauthorized,
+}
+
+impl Status {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Detected => "Detected",
+            Self::Verified => "Verified",
+            Self::Unavailable => "Unavailable",
+            Self::Unauthorized => "Unauthorized",
+        }
+    }
+}
+
+pub struct Finding {
+    pub component: &'static str,
+    pub status: Status,
+    pub detail: &'static str,
+}
+
+fn finding(component: &'static str, status: Status, detail: &'static str) -> Finding {
+    Finding {
+        component,
+        status,
+        detail,
+    }
+}
+
+fn detected(
+    component: &'static str,
+    present: bool,
+    yes: &'static str,
+    no: &'static str,
+) -> Finding {
+    if present {
+        finding(component, Status::Detected, yes)
+    } else {
+        finding(component, Status::Unavailable, no)
+    }
+}
+
+fn configured_env(key: &str) -> bool {
+    env::var_os(key).is_some_and(|value| !value.is_empty())
+}
+
+fn home_path(key: &str, suffix: &str) -> Option<PathBuf> {
+    env::var_os(key)
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .map(|path| path.join(suffix))
+}
+
+fn any_file(paths: &[&str]) -> bool {
+    paths.iter().any(|path| Path::new(path).is_file())
+}
+
+fn zotero_running() -> bool {
+    let Ok(entries) = fs::read_dir("/proc") else {
+        return false;
+    };
+    let deadline = Instant::now() + Duration::from_millis(200);
+    entries
+        .take(4096)
+        .take_while(|_| Instant::now() < deadline)
+        .flatten()
+        .any(|entry| {
+            entry
+                .file_name()
+                .as_encoded_bytes()
+                .iter()
+                .all(u8::is_ascii_digit)
+                && fs::read_link(entry.path().join("exe")).is_ok_and(|exe| {
+                    exe.file_name()
+                        .is_some_and(|name| name == "zotero" || name == "zotero-bin")
+                })
+        })
+}
+
+fn local_findings(config: &Config) -> Vec<Finding> {
+    let user_flatpak = home_path(
+        "XDG_DATA_HOME",
+        "flatpak/exports/share/applications/org.zotero.Zotero.desktop",
+    )
+    .or_else(|| {
+        home_path(
+            "HOME",
+            ".local/share/flatpak/exports/share/applications/org.zotero.Zotero.desktop",
+        )
+    });
+    let installed = any_file(&[
+        "/usr/bin/zotero",
+        "/opt/zotero/zotero",
+        "/usr/share/applications/zotero.desktop",
+        "/var/lib/flatpak/exports/share/applications/org.zotero.Zotero.desktop",
+    ]) || user_flatpak.is_some_and(|path| path.is_file());
+    let data = home_path("HOME", "Zotero").is_some_and(|path| path.is_dir());
+    let profiles = [
+        ".zotero/zotero/profiles.ini",
+        ".var/app/org.zotero.Zotero/.zotero/zotero/profiles.ini",
+    ]
+    .iter()
+    .any(|path| home_path("HOME", path).is_some_and(|path| path.is_file()));
+    let packaged = env::current_exe().is_ok_and(|exe| {
+        exe.parent()
+            .is_some_and(|dir| dir.join("mnemosyne.jar").is_file())
+    }) || any_file(&[
+        "/usr/share/mnemosyne/mnemosyne.jar",
+        "/opt/mnemosyne/mnemosyne.jar",
+    ]);
+    let configured_worker = env::var_os("MNEMOSYNE_MAINTENANCE_SCRIPT")
+        .map(PathBuf::from)
+        .is_some_and(|path| path.is_absolute() && path.is_file());
+    let registered_mcp = any_file(&[
+        "/etc/systemd/system/mnemosyne.service",
+        "/usr/lib/systemd/system/mnemosyne.service",
+    ]) || home_path("HOME", ".config/systemd/user/mnemosyne.service")
+        .is_some_and(|path| path.is_file());
+    let tunnel = any_file(&[
+        "/etc/cloudflared/config.yml",
+        "/etc/systemd/system/cloudflared.service",
+    ]) || home_path("HOME", ".cloudflared/config.yml")
+        .is_some_and(|path| path.is_file());
+    let app_proxy = !config.proxy.is_empty() || configured_env("MNEMOSYNE_PROXY");
+    let system_proxy = [
+        "HTTPS_PROXY",
+        "HTTP_PROXY",
+        "ALL_PROXY",
+        "https_proxy",
+        "http_proxy",
+        "all_proxy",
+    ]
+    .iter()
+    .any(|name| configured_env(name))
+        || home_path("XDG_CONFIG_HOME", "kioslaverc")
+            .or_else(|| home_path("HOME", ".config/kioslaverc"))
+            .is_some_and(|path| path.is_file());
+    let wayland = configured_env("WAYLAND_DISPLAY") || configured_env("WAYLAND_SOCKET");
+    let x11 = configured_env("DISPLAY");
+    vec![
+        detected(
+            "Zotero installation",
+            installed,
+            "Standard launcher or installation found",
+            "No standard installation found",
+        ),
+        detected(
+            "Running Zotero",
+            zotero_running(),
+            "Zotero process found",
+            "No Zotero executable seen in the bounded process check",
+        ),
+        detected(
+            "Zotero data and profiles",
+            data || profiles,
+            match (data, profiles) {
+                (true, true) => "Standard data directory and profile registry found",
+                (true, false) => "Standard data directory found",
+                _ => "Profile registry found",
+            },
+            "No standard data directory or profile registry found",
+        ),
+        detected(
+            "Existing MNEMOSYNE",
+            packaged || registered_mcp,
+            "Packaged installation or service registration found",
+            "No packaged installation or service registration found",
+        ),
+        detected(
+            "Backend JAR",
+            backend::jar_path(config).is_some() || packaged,
+            "Backend candidate found. Review in Settings before use",
+            "No configured, bundled or checkout JAR found",
+        ),
+        detected(
+            "Python maintenance worker",
+            configured_worker || Path::new("scripts/zotero_mcp.py").is_file(),
+            "Configured or checkout worker file found",
+            "No configured or checkout worker file found",
+        ),
+        detected(
+            "MCP service",
+            registered_mcp,
+            "Service registration found. Running state is unverified",
+            "No known service registration found",
+        ),
+        detected(
+            "Cloudflare tunnel",
+            tunnel,
+            "Known configuration or service file found",
+            "No known tunnel configuration found",
+        ),
+        detected(
+            "Linux Secret Service",
+            Path::new("/usr/bin/secret-tool").is_file()
+                && configured_env("DBUS_SESSION_BUS_ADDRESS"),
+            "Client and session bus detected. Keyring access is unverified",
+            "Client or session bus unavailable",
+        ),
+        detected(
+            "Zotero launch key",
+            configured_env("ZOTERO_API_KEY"),
+            "Application key is configured. Verify through the managed connection",
+            "No launch key detected. The managed connection can look up an application key in Secret Service",
+        ),
+        detected(
+            "MNEMOSYNE proxy",
+            app_proxy,
+            "An application setting is present. Use Check connection to verify",
+            "Direct HTTPS is the default",
+        ),
+        detected(
+            "System proxy hints",
+            system_proxy,
+            "Environment or desktop configuration detected. Review in Settings",
+            "No supported environment or desktop hints found",
+        ),
+        detected(
+            "Display environment",
+            wayland || x11,
+            match (wayland, x11) {
+                (true, true) => "Wayland and X11 are available to this launch",
+                (true, false) => "Wayland is available to this launch",
+                _ => "X11 is available to this launch",
+            },
+            "No display variables found",
+        ),
+    ]
+}
+
+async fn system_probe(path: &str, args: &[&str]) -> Option<String> {
+    // Probe only fixed system registrations. The desktop's configurable launch path is separate.
+    let executable = fs::canonicalize(path).ok()?;
+    if !executable.starts_with("/usr/bin") && !executable.starts_with("/usr/lib/jvm") {
+        return None;
+    }
+    if !executable.ancestors().all(|path| {
+        fs::metadata(path).is_ok_and(|meta| meta.uid() == 0 && meta.mode() & 0o022 == 0)
+    }) {
+        return None;
+    }
+    let mut child = Command::new(executable)
+        .args(args)
+        .env_clear()
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .stdout(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .ok()?;
+    let mut output = child.stdout.take()?.take(4097);
+    timeout(Duration::from_secs(2), async {
+        let mut bytes = Vec::new();
+        output.read_to_end(&mut bytes).await.ok()?;
+        if bytes.len() > 4096 || !child.wait().await.ok()?.success() {
+            return None;
+        }
+        String::from_utf8(bytes).ok()
+    })
+    .await
+    .ok()?
+}
+
+fn java_supported(output: &str) -> bool {
+    output
+        .split_whitespace()
+        .nth(1)
+        .and_then(|version| version.split(['.', '-']).next())
+        .and_then(|major| major.parse::<u32>().ok())
+        .is_some_and(|major| major >= 21)
+}
+
+pub async fn discover(config: Config) -> Vec<Finding> {
+    let (local, java, python) = tokio::join!(
+        tokio::task::spawn_blocking(move || local_findings(&config)),
+        system_probe("/usr/bin/java", &["--version"]),
+        system_probe(
+            "/usr/bin/python3",
+            &[
+                "-I",
+                "-S",
+                "-c",
+                "import importlib.machinery, site, sys; print(int(sys.version_info >= (3, 10)), int(importlib.machinery.PathFinder.find_spec('socks', site.getsitepackages()) is not None))"
+            ]
+        ),
+    );
+    let mut report = local.unwrap_or_default();
+    report.push(if java.as_deref().is_some_and(java_supported) {
+        finding(
+            "Java runtime",
+            Status::Verified,
+            "Registered Java meets the version 21 minimum",
+        )
+    } else {
+        finding(
+            "Java runtime",
+            Status::Unavailable,
+            "Compatible registered Java could not be verified",
+        )
+    });
+    let python = python.as_deref().map(str::trim);
+    report.push(if matches!(python, Some("1 0" | "1 1")) {
+        finding(
+            "Python runtime",
+            Status::Verified,
+            "System Python meets the version 3.10 minimum",
+        )
+    } else {
+        finding(
+            "Python runtime",
+            Status::Unavailable,
+            "Compatible registered Python could not be verified",
+        )
+    });
+    report.push(if python == Some("1 1") {
+        finding(
+            "PySocks",
+            Status::Verified,
+            "Optional SOCKS5 maintenance dependency is present in system Python",
+        )
+    } else {
+        finding(
+            "PySocks",
+            Status::Unavailable,
+            "Optional dependency not found in compatible system Python",
+        )
+    });
+    report
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn java_requires_version_21_or_later() {
+        assert!(java_supported("openjdk 21.0.13 2026-10-20"));
+        assert!(java_supported("java 25-ea"));
+        assert!(!java_supported("openjdk 17.0.4"));
+        assert!(!java_supported("unexpected output"));
+    }
+
+    #[tokio::test]
+    async fn missing_system_registration_is_unavailable() {
+        assert!(
+            system_probe("/usr/bin/mnemosyne-absent-fixture", &[])
+                .await
+                .is_none()
+        );
+    }
+}

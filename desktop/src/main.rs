@@ -1,7 +1,9 @@
 mod backend;
 mod config;
 mod display;
+mod environment;
 mod icons;
+mod layout;
 mod theme;
 mod view;
 
@@ -9,6 +11,7 @@ use backend::{Client, Discovery, Library, Problem};
 use config::{Config, Preference};
 use iced::{Element, Subscription, Task, keyboard, system, window};
 use icons::Icon;
+use layout::Layout;
 use std::{path::PathBuf, time::Duration};
 use tokio::sync::oneshot;
 
@@ -23,12 +26,13 @@ enum Page {
     Evidence,
     Backup,
     Connections,
+    Setup,
     Diagnostics,
     Settings,
 }
 
 impl Page {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 11] = [
         Self::Overview,
         Self::Libraries,
         Self::Research,
@@ -37,6 +41,7 @@ impl Page {
         Self::Evidence,
         Self::Backup,
         Self::Connections,
+        Self::Setup,
         Self::Diagnostics,
         Self::Settings,
     ];
@@ -51,6 +56,7 @@ impl Page {
             Self::Evidence => "Evidence archives",
             Self::Backup => "Backups and recovery",
             Self::Connections => "Connections",
+            Self::Setup => "Environment setup",
             Self::Diagnostics => "Diagnostics",
             Self::Settings => "Settings",
         }
@@ -66,6 +72,7 @@ impl Page {
             Self::Evidence => Icon::Evidence,
             Self::Backup => Icon::Backup,
             Self::Connections => Icon::Connections,
+            Self::Setup => Icon::Setup,
             Self::Diagnostics => Icon::Diagnostics,
             Self::Settings => Icon::Settings,
         }
@@ -83,6 +90,9 @@ enum Field {
 #[derive(Clone)]
 enum Ui {
     Navigate(Page),
+    ToggleSidebar,
+    ScanEnvironment,
+    PrepareAutomaticRoutes,
     MovePage(bool),
     ChooseTheme(Preference),
     CycleTheme,
@@ -97,6 +107,8 @@ enum Ui {
 enum Message {
     Ui(Ui),
     SystemTheme(iced::theme::Mode),
+    WindowSized(iced::Size),
+    EnvironmentScanned(Vec<environment::Finding>),
     Saved(bool),
     Probed(bool),
     Started(Result<Client, Problem>),
@@ -113,12 +125,18 @@ enum Activity {
     Stopping,
 }
 
+const INITIAL_SIZE: iced::Size = iced::Size::new(1060.0, 702.0);
+
 #[derive(Default)]
 struct App {
     config: Config,
     draft: Config,
     config_path: Option<PathBuf>,
     page: Page,
+    layout: Option<Layout>,
+    sidebar_expanded: bool,
+    environment: Option<Vec<environment::Finding>>,
+    environment_scanning: bool,
     mode: iced::theme::Mode,
     jar_present: Option<bool>,
     client: Option<Client>,
@@ -158,6 +176,30 @@ impl App {
         };
         let task = Task::batch([app.probe(), system::theme().map(Message::SystemTheme)]);
         (app, task)
+    }
+
+    fn layout(&self) -> Layout {
+        self.layout
+            .unwrap_or_else(|| Layout::at(INITIAL_SIZE.width))
+    }
+
+    fn open_page(&mut self, page: Page) -> Task<Message> {
+        self.page = page;
+        if page == Page::Setup && self.environment.is_none() {
+            return self.scan_environment();
+        }
+        Task::none()
+    }
+
+    fn scan_environment(&mut self) -> Task<Message> {
+        if self.environment_scanning || self.closing {
+            return Task::none();
+        }
+        self.environment_scanning = true;
+        Task::perform(
+            environment::discover(self.config.clone()),
+            Message::EnvironmentScanned,
+        )
     }
 
     fn palette(&self) -> theme::Tokens {
@@ -228,8 +270,27 @@ impl App {
 
     fn update(&mut self, message: Message) -> Task<Message> {
         let action = match message {
-            Message::Ui(Ui::Navigate(page)) => {
-                self.page = page;
+            Message::Ui(Ui::Navigate(page)) => self.open_page(page),
+            Message::Ui(Ui::ToggleSidebar) => {
+                self.sidebar_expanded = !self.sidebar_expanded;
+                Task::none()
+            }
+            Message::Ui(Ui::ScanEnvironment) if self.page == Page::Setup => self.scan_environment(),
+            Message::Ui(Ui::PrepareAutomaticRoutes) if self.page == Page::Setup => {
+                self.draft.user = "auto".into();
+                self.draft.groups = "auto".into();
+                self.settings_message = Some(
+                    "Review the automatic library routes, then save to use them on the next backend start.",
+                );
+                self.open_page(Page::Settings)
+            }
+            Message::EnvironmentScanned(report) => {
+                self.environment_scanning = false;
+                self.environment = Some(report);
+                Task::none()
+            }
+            Message::WindowSized(size) => {
+                self.layout = Some(Layout::at(size.width));
                 Task::none()
             }
             Message::Ui(Ui::MovePage(forward)) => {
@@ -238,8 +299,7 @@ impl App {
                     .position(|page| *page == self.page)
                     .unwrap_or(0);
                 let step = if forward { 1 } else { Page::ALL.len() - 1 };
-                self.page = Page::ALL[(index + step) % Page::ALL.len()];
-                Task::none()
+                self.open_page(Page::ALL[(index + step) % Page::ALL.len()])
             }
             Message::Ui(Ui::CycleTheme) => {
                 let index = Preference::ALL
@@ -430,6 +490,12 @@ impl App {
         let mut inputs = vec![
             system::theme_changes().map(Message::SystemTheme),
             window::close_requests().map(|_| Message::Close),
+            iced::event::listen_with(|event, _, _| match event {
+                iced::Event::Window(
+                    window::Event::Opened { size, .. } | window::Event::Resized(size),
+                ) => Some(Message::WindowSized(size)),
+                _ => None,
+            }),
             iced::event::listen_with(key_event).map(Message::Ui),
         ];
         if self.client.is_some() {
@@ -455,6 +521,12 @@ fn key_event(event: iced::Event, status: iced::event::Status, _: window::Id) -> 
         Key::Named(Named::ArrowUp) if modifiers.alt() => Some(Ui::MovePage(false)),
         Key::Character("t" | "T") if modifiers.alt() => Some(Ui::CycleTheme),
         Key::Character("b" | "B") if modifiers.alt() => Some(Ui::StartStop),
+        Key::Character("a" | "A") if modifiers.alt() => Some(Ui::PrepareAutomaticRoutes),
+        Key::Character("o" | "O") if modifiers.alt() && modifiers.shift() => {
+            Some(Ui::ScanEnvironment)
+        }
+        Key::Character("o" | "O") if modifiers.alt() => Some(Ui::Navigate(Page::Setup)),
+        Key::Character("m" | "M") if modifiers.alt() => Some(Ui::ToggleSidebar),
         Key::Character("j" | "J") if modifiers.alt() => Some(Ui::Probe),
         Key::Character("r" | "R") if modifiers.alt() => Some(Ui::Discover),
         Key::Character("s" | "S") if modifiers.alt() => Some(Ui::Navigate(Page::Settings)),
@@ -504,10 +576,35 @@ fn main() -> iced::Result {
         .subscription(App::subscription)
         .executor::<DesktopExecutor>()
         .window(window::Settings {
-            size: iced::Size::new(1060.0, 702.0),
-            min_size: Some(iced::Size::new(750.0, 550.0)),
+            size: INITIAL_SIZE,
+            min_size: Some(iced::Size::new(520.0, 400.0)),
             exit_on_close_request: false,
             ..window::Settings::default()
         })
         .run()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn onboarding_prepares_a_draft_without_replacing_a_saved_route() {
+        let config = Config {
+            user: "42".into(),
+            groups: "100".into(),
+            ..Config::default()
+        };
+        let mut app = App {
+            draft: config.clone(),
+            config,
+            page: Page::Setup,
+            ..App::default()
+        };
+        let _ = app.update(Message::Ui(Ui::PrepareAutomaticRoutes));
+        assert_eq!(app.page, Page::Settings);
+        assert_eq!((&*app.config.user, &*app.config.groups), ("42", "100"));
+        assert_eq!((&*app.draft.user, &*app.draft.groups), ("auto", "auto"));
+        assert!(!app.saving);
+    }
 }
