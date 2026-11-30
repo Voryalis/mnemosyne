@@ -9,6 +9,11 @@ flowchart LR
     Tools --> Zotero["Zotero client"]
     Zotero -->|HTTPS and Zotero key| API["Zotero Web API v3"]
     Zotero -->|HTTPS without Zotero key| Storage["Attachment storage"]
+    Tools --> Maintenance["Maintenance bridge"]
+    Maintenance --> Worker["Python maintenance worker"]
+    Worker --> API
+    Worker --> Storage
+    Worker --> State["Private maintenance state"]
     Zotero --> Documents["PDFBox and POI"]
     Documents --> Tools
 ```
@@ -19,12 +24,14 @@ flowchart LR
 | `Main`, `HttpEndpoint` | Transport startup, HTTP loopback binding, bearer authentication and header validation |
 | `ResearchTools` | MCP schemas, input validation, Zotero workflows and citation mapping |
 | `Zotero` | Read-only API requests, query encoding, pagination, rate control, and bounded download |
+| `Libraries`, `Maintenance` | Live authorization checks and bounded Java-to-worker requests |
+| Python maintenance worker | Preview, confirmed writes, evidence verification and guarded recovery |
 | `Documents` | Page extraction, DOCX and XLSX parsing, and bounded text windows |
 | `Duplicates` | DOI, URL, and title normalization and candidate grouping |
 
 ## Trust boundaries
 
-The client chooses a configured alias and validated Zotero keys. The server builds every API URL against `https://api.zotero.org` and issues only GET requests. API credentials appear only on the initial Zotero request. The client uses a fresh credential-free request for each HTTPS storage redirect. Attachment links discovered in item metadata are never fetched.
+The client chooses a configured alias and validated Zotero keys. The Java Zotero client builds API URLs against `https://api.zotero.org` and uses GET for research and permission checks. It uses a fresh credential-free request for each HTTPS storage redirect. Attachment links discovered in item metadata are never fetched. For maintenance, Java checks current Zotero permissions and the deployment allowlist before launching the Python worker. The worker owns confirmed writes and keeps plans and backups in private service state. Evidence uploads use credential-free requests to approved storage hosts.
 
 The API connection keeps the JVM's default certificate and hostname verification. HTTP proxy routing uses CONNECT. SOCKS5 supplies the destination name to the proxy without resolving the destination locally. The local system may resolve the proxy host itself.
 

@@ -3,7 +3,7 @@
     <modelVersion>4.0.0</modelVersion>
     <groupId>io.mnemosyne</groupId>
     <artifactId>mnemosyne</artifactId>
-    <version>0.1.0-SNAPSHOT</version>
+    <version>0.1.0</version>
     <licenses>
         <license><name>MIT License</name><url>https://opensource.org/license/mit</url></license>
     </licenses>

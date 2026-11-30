@@ -1,6 +1,6 @@
 # Opt-in Zotero maintenance (experimental)
 
-The Java MCP server remains read-only. This standalone Python 3.10+ utility uses the Zotero Web API with a separate write-enabled key. Never commit credentials, backups or private research data.
+This guide covers the standalone Python 3.10+ CLI. MNEMOSYNE defaults to read-only access and also supports guarded maintenance through MCP when the deployment explicitly enables writes and Zotero authorizes the selected library. See the [MCP maintenance setup](../README.md#library-maintenance) and [disposable-group verification](release-verification.md). Never commit credentials, backups or private research data.
 
 Create a restricted group-write key at https://www.zotero.org/settings/keys. When `ZOTERO_API_KEY` is unset, the utility prompts for the key with hidden input. On a POSIX terminal, it displays one bullet per character and accepts typing or paste. Press Enter to submit, Backspace to correct a character, or Ctrl+C or Ctrl+D to cancel.
 
@@ -77,7 +77,7 @@ Resume keeps the original backup and skips notes already verified in the trash. 
 
 On 25 November 2026, the preview found 19 duplicate-note groups with 30 redundant notes. The first apply stopped after an unacknowledged write. A read-only recovery check found all 30 notes still pending, and applying from the original backup verified all 30 in Zotero Trash.
 
-This experimental utility requires testing with disposable group records before use on production research. It does not add write tools to ChatGPT; deployment of a write-enabled MCP interface would be separate.
+Use disposable group records to test this experimental utility. The historical result above used the standalone CLI. MCP maintenance has its own plans, confirmations, and backup directory.
 
 See [Archive AI-use evidence in Zotero](zotero-ai-evidence.md) for the separate import workflow.
 

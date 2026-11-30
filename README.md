@@ -251,7 +251,7 @@ The Python CLIs also support standalone workflows:
 | Bibliographic duplicate detection | Passed across all five |
 | Duplicate consolidation preview | Passed; not applied |
 | Structured diagnostic errors | Verified with a rejected parent selection |
-| Live evidence archiving and backup recovery | Pending dedicated fixtures |
+| Live evidence archiving and backup recovery | Pending [disposable-group verification](docs/release-verification.md) |
 | First versioned release | Pending |
 
 No Zotero records were modified during these live checks. Successful previews do not establish end-to-end write or recovery guarantees.
@@ -292,6 +292,7 @@ Run the Python commands in a virtual environment. OpenSSL is required for the lo
 | [Deployment](docs/deployment.md) | Service configuration, proxy setup, diagnostics |
 | [Zotero maintenance](docs/zotero-maintenance.md) | Review, consolidation and recovery |
 | [AI-use evidence](docs/zotero-ai-evidence.md) | Evidence preparation, archiving and verification |
+| [Release verification](docs/release-verification.md) | Automated coverage and live disposable-group procedure |
 
 ## License
 
