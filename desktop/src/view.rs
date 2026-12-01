@@ -240,6 +240,7 @@ fn content(app: &App, t: Tokens, layout: Layout) -> Element<'_, Ui> {
             .padding(layout.padding())
             .width(Fill),
     )
+    .id(crate::keyboard_focus::WORKSPACE)
     .width(Fill)
     .height(Fill)
     .into()

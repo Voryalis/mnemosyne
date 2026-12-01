@@ -31,7 +31,7 @@ Actual application captures for all three palettes are collected in the [design 
 | 900–1199 | 174 px sidebar, tighter toolbar spacing, and 15 px workspace padding |
 | Below 900 | Collapsible 48 px icon sidebar with tooltips, a compact toolbar, 10 px workspace padding, a theme dropdown, stacked form labels, and stacked library rows |
 
-Resize events select a breakpoint using logical dimensions. The content and navigation have independent vertical scroll areas. Single-line text fields keep horizontal caret scrolling for long paths. The compositor owns decorations and tiling. The desktop requests a minimum window size of 520 × 400 logical pixels.
+Resize events select a breakpoint using logical dimensions. The content and navigation have independent vertical scroll areas. Opening a different screen returns the workspace to the top. Tab and Shift+Tab bring the focused field into view when the workspace is shorter than its content. Single-line text fields keep horizontal caret scrolling for long paths. The compositor owns decorations and tiling. The desktop requests a minimum window size of 520 × 400 logical pixels.
 
 ### Verification matrix
 

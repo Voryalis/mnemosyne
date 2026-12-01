@@ -3,6 +3,7 @@ mod config;
 mod display;
 mod environment;
 mod icons;
+mod keyboard_focus;
 mod keyring;
 mod layout;
 mod research;
@@ -230,15 +231,23 @@ impl App {
     }
 
     fn open_page(&mut self, page: Page) -> Task<Message> {
-        if self.page != page {
+        let navigating = self.page != page;
+        if navigating {
             self.key_input = String::new();
             self.confirm_key_removal = false;
         }
         self.page = page;
-        if page == Page::Setup && self.environment.is_none() {
-            return self.scan_environment();
-        }
-        Task::none()
+        let reset_scroll = if navigating {
+            keyboard_focus::reset_scroll()
+        } else {
+            Task::none()
+        };
+        let scan = if page == Page::Setup && self.environment.is_none() {
+            self.scan_environment()
+        } else {
+            Task::none()
+        };
+        Task::batch([reset_scroll, scan])
     }
 
     fn scan_environment(&mut self) -> Task<Message> {
@@ -792,13 +801,7 @@ impl App {
                 self.cancel_operation();
                 Task::none()
             }
-            Message::Ui(Ui::Tab(forward)) => {
-                if forward {
-                    iced::widget::operation::focus_next()
-                } else {
-                    iced::widget::operation::focus_previous()
-                }
-            }
+            Message::Ui(Ui::Tab(forward)) => keyboard_focus::move_focus(forward),
             _ => Task::none(),
         };
         if self.closing && self.activity.is_none() && self.can_start() {
