@@ -197,7 +197,10 @@ impl SearchHit {
 }
 
 pub fn valid_item_key(key: &str) -> bool {
-    key.len() == 8 && key.bytes().all(|byte| byte.is_ascii_alphanumeric())
+    key.len() == 8
+        && key
+            .bytes()
+            .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit())
 }
 
 #[derive(Deserialize, Default)]
@@ -358,6 +361,7 @@ mod tests {
         };
         assert!(hit.key("group:4").is_none());
         assert_eq!(hit.key("group:42"), Some("ABCDEFG2"));
+        assert!(!valid_item_key("abcdefg2"));
     }
 
     #[test]

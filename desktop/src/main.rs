@@ -588,14 +588,23 @@ impl App {
                 self.read(query)
             }
             Message::Ui(Ui::BackToResults) if self.activity.is_none() => {
+                let mut reset_scroll = false;
                 if self
                     .read_back
                     .last()
                     .is_some_and(|result| result.screen == self.page)
                 {
+                    reset_scroll = self
+                        .read_result
+                        .as_ref()
+                        .is_some_and(|result| matches!(result.query, research::Query::Note { .. }));
                     self.read_result = self.read_back.pop();
                 }
-                Task::none()
+                if reset_scroll {
+                    keyboard_focus::reset_scroll()
+                } else {
+                    Task::none()
+                }
             }
             Message::Ui(Ui::CopyResearch(value)) => iced::clipboard::write(value),
             Message::ReadFinished {
@@ -614,6 +623,8 @@ impl App {
                 }
                 match result {
                     Ok(reply) if self.client.is_some() => {
+                        let show_note_start =
+                            screen == self.page && matches!(query, research::Query::Note { .. });
                         let previous = self.read_result.take().filter(|item| item.screen == screen);
                         let mut offsets = Vec::new();
                         if let Some(previous) = previous {
@@ -640,11 +651,21 @@ impl App {
                             reply,
                             offsets,
                         });
+                        if show_note_start {
+                            keyboard_focus::reset_scroll()
+                        } else {
+                            Task::none()
+                        }
                     }
-                    Ok(_) => self.read_problem = Some((screen, Problem::Exited)),
-                    Err(problem) => self.read_problem = Some((screen, problem)),
+                    Ok(_) => {
+                        self.read_problem = Some((screen, Problem::Exited));
+                        Task::none()
+                    }
+                    Err(problem) => {
+                        self.read_problem = Some((screen, problem));
+                        Task::none()
+                    }
                 }
-                Task::none()
             }
             Message::EnvironmentScanned(report) => {
                 self.environment_scanning = false;
