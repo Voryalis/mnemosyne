@@ -2,7 +2,9 @@ use crate::config::{self, Config};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    env, fs,
+    env,
+    ffi::OsString,
+    fs,
     os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     process::Stdio,
@@ -172,30 +174,32 @@ pub async fn start(config: Config, settings_path: Option<PathBuf>) -> Result<Cli
     if (config.user == "auto" || config.groups == "auto") && key.is_none() {
         return Err(Problem::CredentialsUnavailable);
     }
+    let command = owned_java_command(&jar, config, key);
+    let mut client = Client::launch(command, REQUEST_TIMEOUT).await?;
+    client.session_lock = Some(lock);
+    Ok(client)
+}
+
+fn owned_java_command(jar: &Path, config: Config, key: Option<OsString>) -> Command {
     let mut command = Command::new("java");
     command
+        .env_clear()
         .arg("-jar")
         .arg(jar)
         .arg("stdio")
         .env("ZOTERO_USER_ID", config.user)
         .env("ZOTERO_GROUP_IDS", config.groups)
         .env("MNEMOSYNE_PROXY", config.proxy)
-        .env("MNEMOSYNE_ACCESS_MODE", "read-only")
-        .env_remove("MNEMOSYNE_WRITE_LIBRARIES")
-        .env_remove("MNEMOSYNE_MAINTENANCE_DIR")
-        .env_remove("MNEMOSYNE_MAINTENANCE_SCRIPT")
-        .env_remove("MNEMOSYNE_HTTP_TOKEN")
-        .env_remove("MNEMOSYNE_PORT")
-        .env_remove("JAVA_TOOL_OPTIONS")
-        .env_remove("JDK_JAVA_OPTIONS")
-        .env_remove("_JAVA_OPTIONS")
-        .env_remove("ZOTERO_API_KEY");
+        .env("MNEMOSYNE_ACCESS_MODE", "read-only");
+    for variable in ["PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR"] {
+        if let Some(value) = env::var_os(variable) {
+            command.env(variable, value);
+        }
+    }
     if let Some(key) = key {
         command.env("ZOTERO_API_KEY", key);
     }
-    let mut client = Client::launch(command, REQUEST_TIMEOUT).await?;
-    client.session_lock = Some(lock);
-    Ok(client)
+    command
 }
 
 fn session_lock(settings_path: &Path) -> Result<fs::File, Problem> {
@@ -431,15 +435,15 @@ mod tests {
         let Some(jar) = env::var_os("MNEMOSYNE_TEST_BACKEND_JAR") else {
             return;
         };
-        let mut command = Command::new("java");
-        command
-            .env_clear()
-            .env("PATH", env::var_os("PATH").unwrap_or_default())
-            .env("ZOTERO_GROUP_IDS", "42")
-            .env("MNEMOSYNE_PROXY", "http://127.0.0.1:1")
-            .arg("-jar")
-            .arg(jar)
-            .arg("stdio");
+        let command = owned_java_command(
+            Path::new(&jar),
+            Config {
+                groups: "42".to_owned(),
+                proxy: "http://127.0.0.1:1".to_owned(),
+                ..Config::default()
+            },
+            None,
+        );
         let mut client = Client::launch(command, REQUEST_TIMEOUT).await.unwrap();
         assert_eq!(client.version, "0.1.0");
         let listing = client.request("tools/list", json!({})).await.unwrap();

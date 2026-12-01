@@ -180,7 +180,7 @@ struct App {
     settings_message: Option<&'static str>,
     saving: Option<PendingSave>,
     appearance_error: bool,
-    persisted_theme: Preference,
+    theme_pending: bool,
     queued_save: Option<Config>,
     probing: bool,
     probe_pending: bool,
@@ -215,7 +215,6 @@ impl App {
         };
         let mut app = Self {
             draft: config.clone(),
-            persisted_theme: config.theme,
             config,
             config_path: path,
             settings_message,
@@ -296,6 +295,8 @@ impl App {
         if self.saving.is_some() {
             if approve_backend {
                 self.queued_save = Some(snapshot);
+            } else {
+                self.theme_pending = true;
             }
             return Task::none();
         }
@@ -308,9 +309,16 @@ impl App {
         }
         Task::perform(
             async move {
-                tokio::task::spawn_blocking(move || snapshot.save(&path).is_ok())
-                    .await
-                    .unwrap_or(false)
+                tokio::task::spawn_blocking(move || {
+                    if approve_backend {
+                        snapshot.save_backend(&path)
+                    } else {
+                        Config::save_theme(&path, snapshot.theme)
+                    }
+                    .is_ok()
+                })
+                .await
+                .unwrap_or(false)
             },
             Message::Saved,
         )
@@ -325,12 +333,8 @@ impl App {
             return Task::none();
         };
         let latest_theme = self.config.theme;
-        let theme_pending = snapshot.theme != latest_theme;
-        if success {
-            self.persisted_theme = snapshot.theme;
-        }
-        if !theme_pending {
-            self.appearance_error = !success && latest_theme != self.persisted_theme;
+        if !approve_backend {
+            self.appearance_error = !success;
         }
         let mut probe = Task::none();
         if approve_backend {
@@ -348,8 +352,10 @@ impl App {
         let save = if let Some(mut queued) = self.queued_save.take() {
             queued.theme = latest_theme;
             self.persist(queued, true)
-        } else if theme_pending {
-            // Save the current appearance with the last approved backend settings.
+        } else if std::mem::take(&mut self.theme_pending)
+            || (approve_backend && success && self.appearance_error)
+        {
+            // Write the current appearance separately from backend approval.
             self.persist(self.config.clone(), false)
         } else {
             Task::none()
@@ -929,12 +935,17 @@ mod tests {
         let _ = app.update(Message::Ui(Ui::Edit(Field::Groups, "43".into())));
         let _ = app.update(Message::Ui(Ui::Save));
         let _ = app.update(Message::Ui(Ui::Edit(Field::Groups, "44".into())));
+        let _ = app.update(Message::Ui(Ui::ChooseTheme(Preference::ObsidianGraphite)));
         let _ = app.update(Message::Saved(true));
         assert_eq!(app.config.groups, "42");
         assert!(!app.can_start());
         let _ = app.update(Message::Saved(true));
         assert_eq!(app.config.groups, "43");
         assert_eq!(app.draft.groups, "44");
+        let appearance = app.saving.as_ref().unwrap();
+        assert!(!appearance.approve_backend);
+        assert_eq!(appearance.snapshot.theme, Preference::ObsidianGraphite);
+        let _ = app.update(Message::Saved(true));
         assert!(app.can_start());
     }
 

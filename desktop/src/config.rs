@@ -2,8 +2,10 @@ use serde::{Deserialize, Serialize};
 use std::{
     env, fs, io,
     io::Read,
-    os::unix::fs::{DirBuilderExt, PermissionsExt},
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
+    thread,
+    time::{Duration, Instant},
 };
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,11 +59,12 @@ pub fn config_path() -> Option<PathBuf> {
 
 impl Config {
     pub fn load(path: &Path) -> io::Result<Self> {
-        if !path.exists() {
-            return Ok(Self::default());
+        match check_private(path, false) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(error) => return Err(error),
         }
         check_private(path.parent().ok_or(io::ErrorKind::InvalidInput)?, true)?;
-        check_private(path, false)?;
         let mut bytes = Vec::new();
         fs::File::open(path)?.take(16_385).read_to_end(&mut bytes)?;
         if bytes.len() > 16_384 {
@@ -73,15 +76,28 @@ impl Config {
         Ok(config)
     }
 
-    pub fn save(&self, path: &Path) -> io::Result<()> {
+    pub fn save_backend(mut self, path: &Path) -> io::Result<()> {
+        Self::update(path, |stored| {
+            self.theme = stored.theme;
+            self
+        })
+    }
+
+    pub fn save_theme(path: &Path, theme: Preference) -> io::Result<()> {
+        Self::update(path, |mut stored| {
+            stored.theme = theme;
+            stored
+        })
+    }
+
+    fn update(path: &Path, edit: impl FnOnce(Self) -> Self) -> io::Result<()> {
         let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
-        self.validate().map_err(|_| io::ErrorKind::InvalidData)?;
         private_directory(parent)?;
-        if path.exists() {
-            check_private(path, false)?;
-        }
+        let _lock = write_lock(parent)?;
+        let updated = edit(Self::load(path)?);
+        updated.validate().map_err(|_| io::ErrorKind::InvalidData)?;
         let file = tempfile::NamedTempFile::new_in(parent)?;
-        serde_json::to_writer_pretty(file.as_file(), self)?;
+        serde_json::to_writer_pretty(file.as_file(), &updated)?;
         file.as_file().sync_all()?;
         file.persist(path)?;
         fs::File::open(parent)?.sync_all()
@@ -110,6 +126,29 @@ impl Config {
             return Err("Use an http, socks5 or socks5h endpoint with a host and port.");
         }
         Ok(())
+    }
+}
+
+fn write_lock(parent: &Path) -> io::Result<fs::File> {
+    let path = parent.join("settings.lock");
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(&path)?;
+    check_private(&path, false)?;
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(fs::TryLockError::WouldBlock) if Instant::now() < deadline => {
+                thread::sleep(Duration::from_millis(10));
+            }
+            Err(fs::TryLockError::WouldBlock) => return Err(io::ErrorKind::TimedOut.into()),
+            Err(fs::TryLockError::Error(error)) => return Err(error),
+        }
     }
 }
 
@@ -166,18 +205,49 @@ mod tests {
         let path = directory.path().join("desktop/config.json");
         assert_eq!(Config::load(&path).unwrap().theme, Preference::Nivoryth);
         for theme in Preference::ALL {
-            Config {
-                theme,
-                ..Config::default()
-            }
-            .save(&path)
-            .unwrap();
+            Config::save_theme(&path, theme).unwrap();
             assert_eq!(Config::load(&path).unwrap().theme, theme);
             assert_eq!(
                 fs::metadata(&path).unwrap().permissions().mode() & 0o777,
                 0o600
             );
         }
+    }
+
+    #[test]
+    fn backend_and_theme_writes_keep_each_others_newer_settings() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("desktop/settings.json");
+        let stale = Config::load(&path).unwrap();
+        Config::save_theme(&path, Preference::AquaGraphite).unwrap();
+        Config {
+            jar: "/fixture/approved.jar".into(),
+            groups: "42".into(),
+            ..stale
+        }
+        .save_backend(&path)
+        .unwrap();
+        assert_eq!(Config::load(&path).unwrap().theme, Preference::AquaGraphite);
+
+        Config::save_theme(&path, Preference::ObsidianGraphite).unwrap();
+        let latest = Config::load(&path).unwrap();
+        assert_eq!(latest.theme, Preference::ObsidianGraphite);
+        assert_eq!(latest.jar, "/fixture/approved.jar");
+        assert_eq!(latest.groups, "42");
+    }
+
+    #[test]
+    fn setting_writes_leave_an_unreadable_profile_in_place() {
+        let directory = tempfile::tempdir().unwrap();
+        let profile = directory.path().join("desktop");
+        private_directory(&profile).unwrap();
+        let path = profile.join("settings.json");
+        let missing = profile.join("missing.json");
+        std::os::unix::fs::symlink(missing, &path).unwrap();
+
+        assert!(Config::save_theme(&path, Preference::AquaGraphite).is_err());
+        assert!(Config::default().save_backend(&path).is_err());
+        assert!(path.symlink_metadata().unwrap().is_symlink());
     }
 
     #[test]
