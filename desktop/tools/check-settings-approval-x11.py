@@ -82,7 +82,7 @@ def exercise(binary):
             key: value
             for key, value in os.environ.items()
             if not key.startswith(("ZOTERO_", "MNEMOSYNE_", "WAYLAND_"))
-            and key not in {"DBUS_SESSION_BUS_ADDRESS", "XAUTHORITY"}
+            and key not in {"DBUS_SESSION_BUS_ADDRESS", "WINIT_X11_SCALE_FACTOR", "XAUTHORITY"}
         }
         env.update(
             PATH=f"{root}{os.pathsep}{os.environ['PATH']}",
@@ -141,12 +141,6 @@ def exercise(binary):
                     xdotool("mousemove", "--window", target, "130", "285", "click", "1")
                     time.sleep(0.12)
 
-                def toggle_backend():
-                    # Release input focus first so Iced does not insert the shortcut letter.
-                    xdotool("mousemove", "--window", target, "180", "230", "click", "1")
-                    time.sleep(0.12)
-                    key("alt+b")
-
                 key("alt+s")
                 focus_jar()
                 key("ctrl+a")
@@ -155,19 +149,23 @@ def exercise(binary):
                 settings.chmod(0o644)
                 key("Return")
                 time.sleep(0.4)
-                toggle_backend()
+                key("alt+b")
                 until(launch_log, "backend start after the rejected save")
                 if launch_log() != [str(approved)] or saved_path() != str(approved):
                     raise AssertionError("Rejected settings replaced the approved JAR")
 
-                toggle_backend()
+                # Exercise the shortcut while the field keeps focus. A leaked B
+                # would change the candidate path saved in the next step.
+                key("alt+b")
                 until(starts.with_suffix(".stopped").exists, "the first fixture to stop")
                 settings.chmod(0o600)
                 focus_jar()
                 key("Return")
-                until(lambda: saved_path() == str(candidate), "candidate persistence")
+                until(lambda: saved_path() != str(approved), "candidate persistence")
+                if saved_path() != str(candidate):
+                    raise AssertionError("The backend shortcut changed the candidate path")
                 time.sleep(0.25)
-                toggle_backend()
+                key("alt+b")
                 until(lambda: len(launch_log()) == 2, "backend start after approval")
                 if launch_log()[-1] != str(candidate):
                     raise AssertionError("The approved candidate was not used")

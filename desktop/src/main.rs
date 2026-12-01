@@ -6,12 +6,13 @@ mod icons;
 mod keyring;
 mod layout;
 mod research;
+mod shortcuts;
 mod theme;
 mod view;
 
 use backend::{Client, Discovery, Library, Problem};
 use config::{Config, Preference};
-use iced::{Element, Subscription, Task, keyboard, system, window};
+use iced::{Element, Subscription, Task, system, window};
 use icons::Icon;
 use layout::Layout;
 use std::{path::PathBuf, time::Duration};
@@ -805,7 +806,7 @@ impl App {
     }
 
     fn view(&self) -> Element<'_, Message> {
-        view::view(self).map(Message::Ui)
+        shortcuts::with_shortcuts(view::view(self)).map(Message::Ui)
     }
 
     fn subscription(&self) -> Subscription<Message> {
@@ -818,46 +819,12 @@ impl App {
                 ) => Some(Message::WindowSized(size)),
                 _ => None,
             }),
-            iced::event::listen_with(key_event).map(Message::Ui),
+            iced::event::listen_with(shortcuts::tab).map(Message::Ui),
         ];
         if self.client.is_some() {
             inputs.push(iced::time::every(Duration::from_secs(3)).map(|_| Message::CheckChild));
         }
         Subscription::batch(inputs)
-    }
-}
-
-fn key_event(event: iced::Event, status: iced::event::Status, _: window::Id) -> Option<Ui> {
-    use keyboard::{Event::KeyPressed, Key, key::Named};
-    let iced::Event::Keyboard(KeyPressed {
-        key,
-        modifiers,
-        repeat: false,
-        ..
-    }) = event
-    else {
-        return None;
-    };
-    match key.as_ref() {
-        Key::Named(Named::ArrowDown) if modifiers.alt() => Some(Ui::MovePage(true)),
-        Key::Named(Named::ArrowUp) if modifiers.alt() => Some(Ui::MovePage(false)),
-        Key::Character("t" | "T") if modifiers.alt() => Some(Ui::CycleTheme),
-        Key::Character("b" | "B") if modifiers.alt() => Some(Ui::StartStop),
-        Key::Character("a" | "A") if modifiers.alt() => Some(Ui::PrepareAutomaticRoutes),
-        Key::Character("o" | "O") if modifiers.alt() && modifiers.shift() => {
-            Some(Ui::ScanEnvironment)
-        }
-        Key::Character("o" | "O") if modifiers.alt() => Some(Ui::Navigate(Page::Setup)),
-        Key::Character("m" | "M") if modifiers.alt() => Some(Ui::ToggleSidebar),
-        Key::Character("j" | "J") if modifiers.alt() => Some(Ui::Probe),
-        Key::Character("l" | "L") if modifiers.alt() => Some(Ui::CycleLibrary),
-        Key::Character("r" | "R") if modifiers.alt() => Some(Ui::Discover),
-        Key::Character("s" | "S") if modifiers.alt() => Some(Ui::Navigate(Page::Settings)),
-        Key::Character("d" | "D") if modifiers.alt() => Some(Ui::Navigate(Page::Diagnostics)),
-        Key::Named(Named::Tab) if status == iced::event::Status::Ignored => {
-            Some(Ui::Tab(!modifiers.shift()))
-        }
-        _ => None,
     }
 }
 
