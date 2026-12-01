@@ -330,23 +330,39 @@ fn overview(app: &App, t: Tokens) -> Element<'_, Ui> {
             t
         ),
     ];
-    let explanation = if app.client.is_some() {
-        "Check the Zotero connection to refresh library names and permissions."
-    } else if app.jar_present == Some(true) {
-        "Start the backend to open a private local MCP session. Library discovery becomes available after the session is ready."
-    } else {
-        "Select the built MNEMOSYNE JAR and configure a Zotero library in Settings to connect this desktop."
-    };
-    let next_action = if app.client.is_some() {
-        action(
-            "Check connection",
-            t,
-            app.activity.is_none().then_some(Ui::Discover),
+    let setup = Some(Ui::Navigate(Page::Setup));
+    let (explanation, primary, secondary) = if app.libraries.iter().any(|library| library.read) {
+        (
+            "Open Libraries to browse Zotero records.",
+            action("Open libraries", t, Some(Ui::Navigate(Page::Libraries))),
+            action(
+                "Check connection",
+                t,
+                app.activity.is_none().then_some(Ui::Discover),
+            ),
         )
-    } else if app.jar_present == Some(true) {
-        action("Start backend", t, backend_control(app))
+    } else if app.client.is_some() {
+        (
+            "Check the Zotero connection to refresh library names and permissions.",
+            action(
+                "Check connection",
+                t,
+                app.activity.is_none().then_some(Ui::Discover),
+            ),
+            action("Environment setup", t, setup),
+        )
+    } else if app.jar_present == Some(true) && backend::library_routes_configured(&app.config) {
+        (
+            "Start a private local MCP session, then check Zotero to load readable libraries.",
+            action(backend_action(app), t, backend_control(app)),
+            action("Environment setup", t, setup),
+        )
     } else {
-        action("Open Settings", t, Some(Ui::Navigate(Page::Settings)))
+        (
+            "Review your environment, approve a backend path, and configure Zotero library access.",
+            action("Environment setup", t, setup),
+            action("Manual settings", t, Some(Ui::Navigate(Page::Settings))),
+        )
     };
     column![
         panel("Workspace status", info, t),
@@ -355,12 +371,7 @@ fn overview(app: &App, t: Tokens) -> Element<'_, Ui> {
             container(
                 column![
                     text(explanation).size(theme::TEXT).color(t.secondary),
-                    row![
-                        next_action,
-                        action("Environment setup", t, Some(Ui::Navigate(Page::Setup))),
-                    ]
-                    .spacing(8)
-                    .wrap(),
+                    row![primary, secondary].spacing(8).wrap(),
                 ]
                 .spacing(12)
             )
@@ -907,6 +918,7 @@ fn environment_setup(app: &App, t: Tokens) -> Element<'_, Ui> {
         text(crate::keyring::ZOTERO_KEYS).size(theme::SMALL).color(t.accent),
         text_input("Zotero API key", &app.key_input).secure(true).size(theme::TEXT)
             .padding([6, 8]).style(move |_, status| t.input(status))
+            .on_submit_maybe((!app.keyring_busy && !app.key_input.is_empty()).then_some(Ui::StoreKey))
             .on_input_maybe((!app.keyring_busy).then_some(Ui::EditKey)),
         row![
             action("Save or replace key", t, (!app.keyring_busy && !app.key_input.is_empty()).then_some(Ui::StoreKey)),

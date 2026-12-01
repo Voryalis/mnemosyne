@@ -165,6 +165,7 @@ struct App {
     keyring_message: Option<(&'static str, bool)>,
     confirm_key_removal: bool,
     environment_scanning: bool,
+    environment_stale: bool,
     mode: iced::theme::Mode,
     jar_present: Option<bool>,
     client: Option<Client>,
@@ -346,6 +347,7 @@ impl App {
             self.appearance_error = !success;
         }
         let mut probe = Task::none();
+        let mut scan = Task::none();
         if approve_backend {
             self.settings_message = Some(if success {
                 "Backend settings saved."
@@ -356,6 +358,12 @@ impl App {
                 snapshot.theme = latest_theme;
                 self.config = snapshot;
                 probe = self.probe();
+                self.environment = None;
+                if self.environment_scanning {
+                    self.environment_stale = true;
+                } else if self.page == Page::Setup {
+                    scan = self.scan_environment();
+                }
             }
         }
         let save = if let Some(mut queued) = self.queued_save.take() {
@@ -369,7 +377,7 @@ impl App {
         } else {
             Task::none()
         };
-        Task::batch([probe, save])
+        Task::batch([probe, scan, save])
     }
 
     fn can_start(&self) -> bool {
@@ -629,8 +637,16 @@ impl App {
             }
             Message::EnvironmentScanned(report) => {
                 self.environment_scanning = false;
-                self.environment = Some(report);
-                Task::none()
+                if std::mem::take(&mut self.environment_stale) {
+                    if self.page == Page::Setup {
+                        self.scan_environment()
+                    } else {
+                        Task::none()
+                    }
+                } else {
+                    self.environment = Some(report);
+                    Task::none()
+                }
             }
             Message::WindowSized(size) => {
                 self.layout = Some(Layout::at(size.width));
@@ -950,6 +966,40 @@ mod tests {
         assert_eq!(appearance.snapshot.theme, Preference::ObsidianGraphite);
         let _ = app.update(Message::Saved(true));
         assert!(app.can_start());
+    }
+
+    #[test]
+    fn setup_discards_a_discovery_scan_started_before_backend_approval() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = App {
+            page: Page::Setup,
+            config_path: Some(directory.path().join("settings.json")),
+            environment_scanning: true,
+            draft: Config {
+                jar: "/fixture/approved.jar".into(),
+                ..Config::default()
+            },
+            ..App::default()
+        };
+        let _ = app.update(Message::Ui(Ui::Save));
+        let _ = app.update(Message::Saved(true));
+
+        let _ = app.update(Message::EnvironmentScanned(environment::Report {
+            findings: Vec::new(),
+            jars: vec![PathBuf::from("/fixture/stale.jar")],
+        }));
+        assert!(app.environment.is_none());
+        assert!(app.environment_scanning);
+
+        let _ = app.update(Message::EnvironmentScanned(environment::Report {
+            findings: Vec::new(),
+            jars: vec![PathBuf::from("/fixture/approved.jar")],
+        }));
+        assert!(!app.environment_scanning);
+        assert_eq!(
+            app.environment.unwrap().jars,
+            [PathBuf::from("/fixture/approved.jar")]
+        );
     }
 
     #[test]

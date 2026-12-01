@@ -74,6 +74,11 @@ fn home_path(key: &str, suffix: &str) -> Option<PathBuf> {
         .map(|path| path.join(suffix))
 }
 
+fn xdg_path(key: &str, fallback_base: &str, suffix: &str) -> Option<PathBuf> {
+    home_path(key, suffix)
+        .or_else(|| home_path("HOME", fallback_base).map(|base| base.join(suffix)))
+}
+
 fn any_file(paths: &[&str]) -> bool {
     paths.iter().any(|path| Path::new(path).is_file())
 }
@@ -101,22 +106,21 @@ fn zotero_running() -> bool {
 }
 
 fn local_findings(config: &Config, has_candidate: bool) -> Vec<Finding> {
-    let user_flatpak = home_path(
+    let user_flatpak = xdg_path(
         "XDG_DATA_HOME",
+        ".local/share",
         "flatpak/exports/share/applications/org.zotero.Zotero.desktop",
-    )
-    .or_else(|| {
-        home_path(
-            "HOME",
-            ".local/share/flatpak/exports/share/applications/org.zotero.Zotero.desktop",
-        )
-    });
+    );
     let native_zotero = any_file(&[
         "/usr/bin/zotero",
         "/opt/zotero/zotero",
         "/usr/share/applications/zotero.desktop",
-    ]) || home_path("HOME", ".local/share/applications/zotero.desktop")
-        .is_some_and(|path| path.is_file());
+    ]) || xdg_path(
+        "XDG_DATA_HOME",
+        ".local/share",
+        "applications/zotero.desktop",
+    )
+    .is_some_and(|path| path.is_file());
     let flatpak =
         Path::new("/var/lib/flatpak/exports/share/applications/org.zotero.Zotero.desktop")
             .is_file()
@@ -142,14 +146,29 @@ fn local_findings(config: &Config, has_candidate: bool) -> Vec<Finding> {
         .is_some_and(|path| path.is_absolute() && path.is_file());
     let registered_mcp = any_file(&[
         "/etc/systemd/system/mnemosyne.service",
+        "/etc/systemd/user/mnemosyne.service",
         "/usr/lib/systemd/system/mnemosyne.service",
-    ]) || home_path("HOME", ".config/systemd/user/mnemosyne.service")
-        .is_some_and(|path| path.is_file());
+        "/usr/lib/systemd/user/mnemosyne.service",
+    ]) || xdg_path(
+        "XDG_CONFIG_HOME",
+        ".config",
+        "systemd/user/mnemosyne.service",
+    )
+    .is_some_and(|path| path.is_file());
     let tunnel = any_file(&[
         "/etc/cloudflared/config.yml",
+        "/etc/cloudflared/config.yaml",
         "/etc/systemd/system/cloudflared.service",
-    ]) || home_path("HOME", ".cloudflared/config.yml")
-        .is_some_and(|path| path.is_file());
+        "/usr/lib/systemd/system/cloudflared.service",
+    ]) || xdg_path(
+        "XDG_CONFIG_HOME",
+        ".config",
+        "systemd/user/cloudflared.service",
+    )
+    .is_some_and(|path| path.is_file())
+        || [".cloudflared/config.yml", ".cloudflared/config.yaml"]
+            .iter()
+            .any(|path| home_path("HOME", path).is_some_and(|path| path.is_file()));
     let app_proxy = !config.proxy.is_empty() || configured_env("MNEMOSYNE_PROXY");
     let system_proxy = [
         "HTTPS_PROXY",
@@ -161,9 +180,7 @@ fn local_findings(config: &Config, has_candidate: bool) -> Vec<Finding> {
     ]
     .iter()
     .any(|name| configured_env(name))
-        || home_path("XDG_CONFIG_HOME", "kioslaverc")
-            .or_else(|| home_path("HOME", ".config/kioslaverc"))
-            .is_some_and(|path| path.is_file());
+        || xdg_path("XDG_CONFIG_HOME", ".config", "kioslaverc").is_some_and(|path| path.is_file());
     let wayland = configured_env("WAYLAND_DISPLAY") || configured_env("WAYLAND_SOCKET");
     let x11 = configured_env("DISPLAY");
     vec![

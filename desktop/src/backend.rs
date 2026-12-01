@@ -109,6 +109,17 @@ fn env_value(key: &str, setting: String) -> String {
     }
 }
 
+fn library_routes(config: &Config) -> (String, String) {
+    let user = env_value("ZOTERO_USER_ID", config.user.clone());
+    let groups = env_value("ZOTERO_GROUP_IDS", config.groups.clone());
+    (user, groups)
+}
+
+pub fn library_routes_configured(config: &Config) -> bool {
+    let (user, groups) = library_routes(config);
+    !user.trim().is_empty() || !groups.trim().is_empty()
+}
+
 pub fn jar_path(config: &Config) -> Option<PathBuf> {
     let path = PathBuf::from(env_value("MNEMOSYNE_BACKEND_JAR", config.jar.clone()));
     if path.as_os_str().is_empty() {
@@ -143,9 +154,10 @@ pub fn jar_candidates(config: &Config) -> Vec<PathBuf> {
 }
 
 pub async fn start(config: Config, settings_path: Option<PathBuf>) -> Result<Client, Problem> {
+    let (user, groups) = library_routes(&config);
     let mut config = Config {
-        user: env_value("ZOTERO_USER_ID", config.user),
-        groups: env_value("ZOTERO_GROUP_IDS", config.groups),
+        user,
+        groups,
         proxy: env_value("MNEMOSYNE_PROXY", config.proxy),
         ..config
     };
