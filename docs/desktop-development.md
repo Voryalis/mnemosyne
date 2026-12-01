@@ -50,7 +50,7 @@ Use a virtual environment for Python. The optional Rust environment variable che
 On Linux, use the following smoke test after building the release binary. Install Xvfb and xdotool first. The script starts its own X11 display, writes a temporary profile, and uses a synthetic MCP subprocess. It checks that a rejected settings write keeps the previously approved JAR, that Alt+B leaves the focused path unchanged, and that a successful save activates the new path for the next start. Two windows sharing the profile verify that theme and backend saves preserve each other's changes.
 
 ```fish
-python3 desktop/tools/check-settings-approval-x11.py ./target/release/mnemosyne-desktop
+python3 -B desktop/tools/check-settings-approval-x11.py ./target/release/mnemosyne-desktop
 ```
 
 To capture all three themes, open Overview in a fresh test profile, capture Nivoryth, press Alt+T for Aqua and again for Obsidian, and capture each with your compositor's window screenshot command. Restart once and confirm it retains the final selection.

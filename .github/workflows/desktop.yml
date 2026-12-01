@@ -30,3 +30,8 @@ jobs:
         env:
           MNEMOSYNE_TEST_BACKEND_JAR: ${{ github.workspace }}/target/mnemosyne.jar
       - run: cargo +stable build --workspace --release --locked
+      - name: Verify native settings with Xvfb
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb xdotool
+          python3 -B desktop/tools/check-settings-approval-x11.py target/release/mnemosyne-desktop

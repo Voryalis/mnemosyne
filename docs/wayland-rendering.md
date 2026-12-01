@@ -47,9 +47,21 @@ The desktop retains Tiny Skia on both display backends. Consider a wgpu experime
 `desktop/tools/hover-probe.py` captures a parked baseline, toolbar and sidebar hover transitions, input hover, theme dropdown open and close, and environment scrolling followed by a return to the top. Use a disconnected synthetic profile, a 640 × 720 logical window, collapsed navigation, and the numeric X11 window ID from `xwininfo` in place of the example ID. For a native Wayland client under nested Weston, target the outer Weston's X11 window. The harness uses xdotool and ImageMagick.
 
 ```sh
-python3 desktop/tools/hover-probe.py 0x3800001 /tmp/mnemosyne-hover --scale 1
+python3 -B desktop/tools/hover-probe.py 0x3800001 /tmp/mnemosyne-hover --scale 1
+```
+
+For a self-contained X11 run, install Xvfb alongside xdotool and ImageMagick. The binary mode creates a temporary profile, starts an isolated X11 window, and saves the compared frames in the supplied directory.
+
+```fish
+python3 -B desktop/tools/hover-probe.py /tmp/mnemosyne-hover-aqua --binary ./target/release/mnemosyne-desktop --theme aqua-graphite --scale 1.25
 ```
 
 The sprint exercised all three themes at X11 1× and 1.25×, native Wayland under nested Weston at 1× and 2×, and XWayland under nested Weston at 1×. Exact comparison found residual edge pixels after interaction. At ImageMagick's 1% tolerance, at most 14 pixels remained in any compared frame, with the largest residual in X11 1.25× scroll cases. On native Weston, hover and closed-menu comparisons returned to baseline in all six theme and scale pairs. The XWayland sample had at most five edge pixels above the 1% tolerance. The probe rejects cropped frames while the nested window is settling. The Wayland traces showed full buffer damage requests and reused shared-memory buffers. This continued to support a distinction between client-side incremental rasterization and compositor-side presentation. The broad reported Hyprland corruption remains a local reproduction requirement. The sprint's evidence supports keeping Tiny Skia and the explicit XWayland workaround.
 
 The keyboard shortcut layer introduced a separate X11 scroll artifact at 1.25×. In a paired Aqua Graphite run at 640 × 720 logical pixels, the stack-based shortcut implementation left 732 pixels above the 1% threshold after scrolling Setup back to the top, with 718 in a single row below the toolbar. Routing shortcuts through a widget that delegates drawing directly reduced the count to 14, matching the original build before the shortcut layer. The hover and menu counts remained unchanged in this comparison. The X11 and nested Wayland settings tests verified that shortcuts still work while the path input has focus.
+
+## Fractional native Wayland comparison
+
+Sway 1.10.1 with wlroots 0.18.2 ran on an isolated headless output with Pixman. A 640 × 720 logical window produced 800 × 900 buffers at 1.25× and 960 × 1080 at 1.5×. The Wayland trace recorded preferred-scale values of 150 and 180, in units of 1/120, and full-size buffer damage submissions. The probe used a Wayland virtual pointer for toolbar and sidebar hover, theme dropdown interaction, and Setup scrolling. A screencopy capture came from the compositor.
+
+Nivoryth, Aqua Graphite and Obsidian Graphite all showed distinct hover, open-menu and scrolled frames. Every parked frame after hover, menu close, or scrolling back to the top returned to its baseline at a 1% pixel tolerance across both scales. Sway headless exercises native fractional buffer negotiation and software composition. The Hyprland compositor path on the affected workstation remains an open verification item.

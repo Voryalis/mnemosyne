@@ -2,15 +2,15 @@
 """Exercise failed and successful backend approval on an isolated Xvfb display."""
 
 import argparse
-import contextlib
 import json
 import os
 from pathlib import Path
-import selectors
 import shutil
 import subprocess
 import tempfile
 import time
+
+from x11_fixture import display, isolated_environment, process, until, visible_window
 
 # The desktop passes only synthetic paths and authorization to this MCP stand-in.
 FIXTURE = '''#!/usr/bin/env python3
@@ -43,30 +43,6 @@ path.with_suffix(".stopped").touch()
 '''
 
 
-@contextlib.contextmanager
-def process(command, **options):
-    child = subprocess.Popen(command, **options)
-    try:
-        yield child
-    finally:
-        if child.poll() is None:
-            child.terminate()
-            try:
-                child.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                child.kill()
-                child.wait()
-
-
-def until(check, description):
-    deadline = time.monotonic() + 8
-    while time.monotonic() < deadline:
-        if result := check():
-            return result
-        time.sleep(0.05)
-    raise RuntimeError(f"Timed out waiting for {description}")
-
-
 def exercise(binary):
     with tempfile.TemporaryDirectory(prefix="mnemosyne-approval-") as directory:
         root = Path(directory)
@@ -82,17 +58,9 @@ def exercise(binary):
         fixture.chmod(0o700)
         settings.write_text(json.dumps({"jar": str(approved), "groups": "42"}))
         settings.chmod(0o600)
-        env = {
-            key: value
-            for key, value in os.environ.items()
-            if not key.startswith(("ZOTERO_", "MNEMOSYNE_", "WAYLAND_"))
-            and key not in {"DBUS_SESSION_BUS_ADDRESS", "WINIT_X11_SCALE_FACTOR", "XAUTHORITY"}
-        }
+        env = isolated_environment(root)
         env.update(
             PATH=f"{root}{os.pathsep}{os.environ['PATH']}",
-            XDG_CONFIG_HOME=str(root),
-            XDG_CACHE_HOME=str(root / "cache"),
-            XDG_DATA_HOME=str(root / "data"),
             ZOTERO_API_KEY="SyntheticApprovalFixture",
             MNEMOSYNE_ACCESS_MODE="read-write",
             MNEMOSYNE_WRITE_LIBRARIES="auto",
@@ -106,23 +74,7 @@ def exercise(binary):
         def saved_path():
             return json.loads(settings.read_text())["jar"]
 
-        with process(
-            [
-                "Xvfb", "-displayfd", "1", "-screen", "0", "1024x768x24",
-                "-dpi", "96", "-nolisten", "tcp", "-noreset", "-ac",
-            ],
-            stdout=subprocess.PIPE,
-            text=True,
-        ) as server:
-            with selectors.DefaultSelector() as selector:
-                selector.register(server.stdout, selectors.EVENT_READ)
-                if not selector.select(5):
-                    raise RuntimeError("The isolated Xvfb display did not start")
-                display = server.stdout.readline().strip()
-            if not display.isdecimal():
-                raise RuntimeError("Xvfb did not report a display number")
-            env["DISPLAY"] = f":{display}"
-
+        with display(env) as env:
             def xdotool(*args, check=True):
                 return subprocess.run(
                     ["xdotool", *args], env=env, capture_output=True,
@@ -131,16 +83,8 @@ def exercise(binary):
 
             command = [binary, "--display-backend", "x11"]
             with process(command, env=env) as desktop, process(command, env=env) as peer:
-                def window(child):
-                    return until(
-                        lambda: xdotool(
-                            "search", "--onlyvisible", "--pid", str(child.pid), check=False
-                        ).splitlines(),
-                        "the MNEMOSYNE window",
-                    )[0]
-
-                target = window(desktop)
-                peer_target = window(peer)
+                target = visible_window(desktop.pid, env)
+                peer_target = visible_window(peer.pid, env)
                 xdotool("windowsize", target, "640", "720")
 
                 def focus_window(window_id):
