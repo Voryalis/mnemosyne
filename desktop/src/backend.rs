@@ -324,7 +324,10 @@ impl Client {
         if value["isError"] == true {
             return Err(Problem::ReadTool);
         }
-        if let Some(data) = value.get("structuredContent") {
+        if let Some(data) = value
+            .get("structuredContent")
+            .filter(|data| !data.is_null())
+        {
             return Ok(data.clone());
         }
         serde_json::from_str(
@@ -424,7 +427,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn released_backend_negotiates_mcp_when_jar_is_supplied() {
+    async fn released_backend_exposes_read_only_desktop_contract() {
         let Some(jar) = env::var_os("MNEMOSYNE_TEST_BACKEND_JAR") else {
             return;
         };
@@ -437,8 +440,66 @@ mod tests {
             .arg("-jar")
             .arg(jar)
             .arg("stdio");
-        let client = Client::launch(command, REQUEST_TIMEOUT).await.unwrap();
+        let mut client = Client::launch(command, REQUEST_TIMEOUT).await.unwrap();
         assert_eq!(client.version, "0.1.0");
+        let listing = client.request("tools/list", json!({})).await.unwrap();
+        let tools = listing["tools"].as_array().unwrap();
+        use crate::research::{ChildKind, Query};
+        let key = "FIXTURE1";
+        let queries = [
+            Query::Collections { start: 0 },
+            Query::References {
+                collection: Some(key.into()),
+                start: 0,
+            },
+            Query::Search {
+                query: "fixture".into(),
+                start: 0,
+            },
+            Query::Detail { key: key.into() },
+            Query::Children {
+                key: key.into(),
+                kind: ChildKind::Attachments,
+                start: 0,
+            },
+            Query::Children {
+                key: key.into(),
+                kind: ChildKind::Notes,
+                start: 0,
+            },
+            Query::Duplicates,
+        ];
+        for (name, args) in queries
+            .into_iter()
+            .map(|query| query.call("group:42"))
+            .chain(std::iter::once(("refresh_libraries", json!({}))))
+        {
+            let tool = tools
+                .iter()
+                .find(|tool| tool["name"] == name)
+                .unwrap_or_else(|| panic!("The released JAR did not advertise {name}"));
+            assert_eq!(tool["annotations"]["readOnlyHint"], true, "{name}");
+            assert_eq!(tool["annotations"]["destructiveHint"], false, "{name}");
+            let schema = &tool["inputSchema"];
+            for key in schema["required"].as_array().unwrap() {
+                let key = key.as_str().unwrap();
+                assert!(args.get(key).is_some(), "{name} missing required {key}");
+            }
+            for (key, value) in args.as_object().unwrap() {
+                let kind = if value.is_string() {
+                    "string"
+                } else {
+                    "integer"
+                };
+                assert_eq!(schema["properties"][key]["type"], kind, "{name}.{key}");
+            }
+        }
+        let discovery = client.discover().await.unwrap();
+        assert_eq!(discovery.discovery_status, "unavailable");
+        assert_eq!(discovery.library_details.len(), 1);
+        assert_eq!(discovery.library_details[0].alias, "group:42");
+        assert!(!discovery.library_details[0].read);
+        assert!(!discovery.library_details[0].write);
         client.stop().await;
     }
 
@@ -502,6 +563,35 @@ while read -r line; do :; done"#;
         let (session, result) = client.read_cancellable("group:42", &query, receiver).await;
         assert!(session.is_none());
         assert!(matches!(result, Err(Problem::Canceled)));
+    }
+
+    #[tokio::test]
+    async fn null_structured_content_falls_back_to_java_text() {
+        let fixture = r#"read -r line
+printf '%s\n' '{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":"2025-03-26","capabilities":{"tools":{}},"serverInfo":{"name":"MNEMOSYNE","version":"0.1.0"}}}'
+read -r line
+read -r line
+printf '%s\n' "$FIXTURE_RESULT"
+while read -r line; do :; done"#;
+        let mut command = command(fixture);
+        command.env(
+            "FIXTURE_RESULT",
+            json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "result": {
+                    "structuredContent": null,
+                    "content": [{"type": "text", "text": json!({
+                        "discoveryStatus": "ok",
+                        "libraryDetails": [],
+                    }).to_string()}],
+                },
+            })
+            .to_string(),
+        );
+        let mut client = Client::launch(command, REQUEST_TIMEOUT).await.unwrap();
+        assert_eq!(client.discover().await.unwrap().discovery_status, "ok");
+        client.stop().await;
     }
 
     #[tokio::test]

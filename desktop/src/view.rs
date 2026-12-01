@@ -623,7 +623,15 @@ fn settings(app: &App, t: Tokens, layout: Layout) -> Element<'_, Ui> {
             .wrap()
             .into()
     };
-    let appearance = panel("Appearance", container(choices).padding(11), t);
+    let mut appearance = Column::new().spacing(6).push(choices);
+    if app.appearance_error {
+        appearance = appearance.push(
+            text("The theme is active for this session. Its preference could not be saved.")
+                .size(theme::SMALL)
+                .color(t.error),
+        );
+    }
+    let appearance = panel("Appearance", container(appearance).padding(11), t);
     let fields = [
         (
             "Backend JAR",
@@ -689,7 +697,10 @@ fn settings(app: &App, t: Tokens, layout: Layout) -> Element<'_, Ui> {
 }
 
 fn backend_control(app: &App) -> Option<Ui> {
-    (!app.closing && (app.activity.is_none() || app.cancel.is_some())).then_some(Ui::StartStop)
+    (!app.closing
+        && (app.cancel.is_some()
+            || (app.activity.is_none() && (app.client.is_some() || app.can_start()))))
+    .then_some(Ui::StartStop)
 }
 
 fn backend_action(app: &App) -> &'static str {

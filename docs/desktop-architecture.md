@@ -23,6 +23,8 @@ Tokio runs subprocess I/O away from the event thread. Startup and discovery have
 
 Settings live at `$XDG_CONFIG_HOME/mnemosyne-desktop/settings.json` or `$HOME/.config/mnemosyne-desktop/settings.json`. The app uses a private directory and a mode-0600 atomic replacement. Settings are limited in size and reject unknown fields, credential-bearing proxy URLs, invalid routes and relative configured JAR paths.
 
+Saving backend settings writes an explicit snapshot asynchronously. The next backend start uses that snapshot after a successful write. If the write fails, the previous settings remain active and the edit stays available in the draft. Theme changes apply immediately. Saving a theme includes only the last approved backend settings.
+
 For JAR, route and proxy fields, a nonempty saved value takes precedence over the corresponding environment variable. JAR lookup then falls back to `target/mnemosyne.jar` under the working directory. An unset proxy uses direct HTTPS. The desktop prefers the key in `ZOTERO_API_KEY` and falls back to the Linux Secret Service entry. The credential travels in the Java child's environment. An unavailable key blocks automatic discovery. Explicit routes may still be used for public reads. The serialized settings and child arguments contain only non-secret configuration.
 
 This milestone fixes desktop-owned sessions to read-only and clears inherited write controls, maintenance paths and HTTP credentials for that child. The Java and Python deployments keep their environment settings for access mode, scoped writes, maintenance state and HTTP transport. Future desktop forms for these settings must retain validation in both the UI and the backend. Local evidence staging and backups stay in the existing private backend state.

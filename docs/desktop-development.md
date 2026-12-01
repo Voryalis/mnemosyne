@@ -45,7 +45,13 @@ MNEMOSYNE_TEST_BACKEND_JAR="$PWD/target/mnemosyne.jar" rustup run stable cargo t
 rustup run stable cargo build --workspace --release --locked
 ```
 
-Use a virtual environment for Python. The optional Rust environment variable enables a compatibility check against the built Java backend with an isolated process environment and an unreachable loopback proxy. The check uses a synthetic library ID and an empty credential environment. The remaining Rust fixtures use generated local files and shell processes.
+Use a virtual environment for Python. The optional Rust environment variable checks the built Java backend's MCP handshake, read-only tool metadata, and discovery failure handling in an isolated process environment. The check uses a synthetic library ID, an empty credential environment, and an unreachable loopback proxy. The remaining Rust fixtures use generated local files and shell processes.
+
+On Linux, use the following smoke test after building the release binary. Install Xvfb and xdotool first. The script starts its own X11 display, writes a temporary profile, and uses a synthetic MCP subprocess. It checks that a rejected settings write keeps the previously approved JAR and that a successful save activates the new path for the next start.
+
+```fish
+python3 desktop/tools/check-settings-approval-x11.py ./target/release/mnemosyne-desktop
+```
 
 To capture all three themes, open Overview in a fresh test profile, capture Nivoryth, press Alt+T for Aqua and again for Obsidian, and capture each with your compositor's window screenshot command. Restart once and confirm it retains the final selection.
 

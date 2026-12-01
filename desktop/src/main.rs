@@ -177,11 +177,18 @@ struct App {
     read_problem: Option<(Page, Problem)>,
     problem: Option<Problem>,
     settings_message: Option<&'static str>,
-    saving: bool,
-    save_pending: bool,
+    saving: Option<PendingSave>,
+    appearance_error: bool,
+    persisted_theme: Preference,
+    queued_save: Option<Config>,
     probing: bool,
     probe_pending: bool,
     closing: bool,
+}
+
+struct PendingSave {
+    snapshot: Config,
+    approve_backend: bool,
 }
 
 struct ReadResult {
@@ -207,6 +214,7 @@ impl App {
         };
         let mut app = Self {
             draft: config.clone(),
+            persisted_theme: config.theme,
             config,
             config_path: path,
             settings_message,
@@ -275,25 +283,81 @@ impl App {
         )
     }
 
-    fn persist(&mut self) -> Task<Message> {
+    fn persist(&mut self, snapshot: Config, approve_backend: bool) -> Task<Message> {
         let Some(path) = self.config_path.clone() else {
-            self.settings_message = Some("No private configuration directory is available.");
+            if approve_backend {
+                self.settings_message = Some("No private configuration directory is available.");
+            } else {
+                self.appearance_error = true;
+            }
             return Task::none();
         };
-        if self.saving {
-            self.save_pending = true;
+        if self.saving.is_some() {
+            if approve_backend {
+                self.queued_save = Some(snapshot);
+            }
             return Task::none();
         }
-        self.saving = true;
-        let config = self.config.clone();
+        self.saving = Some(PendingSave {
+            snapshot: snapshot.clone(),
+            approve_backend,
+        });
+        if approve_backend {
+            self.settings_message = Some("Saving backend settings…");
+        }
         Task::perform(
             async move {
-                tokio::task::spawn_blocking(move || config.save(&path).is_ok())
+                tokio::task::spawn_blocking(move || snapshot.save(&path).is_ok())
                     .await
                     .unwrap_or(false)
             },
             Message::Saved,
         )
+    }
+
+    fn finish_save(&mut self, success: bool) -> Task<Message> {
+        let Some(PendingSave {
+            mut snapshot,
+            approve_backend,
+        }) = self.saving.take()
+        else {
+            return Task::none();
+        };
+        let latest_theme = self.config.theme;
+        let theme_pending = snapshot.theme != latest_theme;
+        if success {
+            self.persisted_theme = snapshot.theme;
+        }
+        if !theme_pending {
+            self.appearance_error = !success && latest_theme != self.persisted_theme;
+        }
+        let mut probe = Task::none();
+        if approve_backend {
+            self.settings_message = Some(if success {
+                "Backend settings saved."
+            } else {
+                "Backend settings could not be saved. Check configuration directory permissions."
+            });
+            if success {
+                snapshot.theme = latest_theme;
+                self.config = snapshot;
+                probe = self.probe();
+            }
+        }
+        let save = if let Some(mut queued) = self.queued_save.take() {
+            queued.theme = latest_theme;
+            self.persist(queued, true)
+        } else if theme_pending {
+            // Save the current appearance with the last approved backend settings.
+            self.persist(self.config.clone(), false)
+        } else {
+            Task::none()
+        };
+        Task::batch([probe, save])
+    }
+
+    fn can_start(&self) -> bool {
+        self.saving.is_none() && !self.keyring_busy
     }
 
     fn cancel_operation(&mut self) {
@@ -576,7 +640,7 @@ impl App {
             Message::Ui(Ui::ChooseTheme(preference)) => {
                 self.config.theme = preference;
                 self.draft.theme = preference;
-                self.persist()
+                self.persist(self.config.clone(), false)
             }
             Message::SystemTheme(mode) => {
                 self.mode = mode;
@@ -596,22 +660,9 @@ impl App {
                     self.settings_message = Some(message);
                     return Task::none();
                 }
-                self.config = self.draft.clone();
-                Task::batch([self.persist(), self.probe()])
+                self.persist(self.draft.clone(), true)
             }
-            Message::Saved(success) => {
-                self.saving = false;
-                self.settings_message = Some(if success {
-                    "Preferences saved."
-                } else {
-                    "Preferences could not be saved. Check configuration directory permissions."
-                });
-                if std::mem::take(&mut self.save_pending) {
-                    self.persist()
-                } else {
-                    Task::none()
-                }
-            }
+            Message::Saved(success) => self.finish_save(success),
             Message::Ui(Ui::Probe) => self.probe(),
             Message::Probed(present) => {
                 self.probing = false;
@@ -629,7 +680,7 @@ impl App {
             Message::Ui(Ui::StartStop) if self.activity.is_none() && !self.closing => {
                 if self.client.is_some() {
                     self.stop()
-                } else {
+                } else if self.can_start() {
                     self.activity = Some(Activity::Starting);
                     self.problem = None;
                     let (sender, receiver) = oneshot::channel();
@@ -646,6 +697,8 @@ impl App {
                         },
                         Message::Started,
                     )
+                } else {
+                    Task::none()
                 }
             }
             Message::Started(result) => {
@@ -741,7 +794,7 @@ impl App {
             }
             _ => Task::none(),
         };
-        if self.closing && self.activity.is_none() && !self.saving && !self.keyring_busy {
+        if self.closing && self.activity.is_none() && self.can_start() {
             return if self.client.is_some() {
                 self.stop()
             } else {
@@ -859,6 +912,66 @@ mod tests {
     use super::*;
 
     #[test]
+    fn failed_backend_save_keeps_the_approved_path_when_theme_changes() {
+        let directory = tempfile::tempdir().unwrap();
+        let config = Config {
+            jar: "/fixture/approved.jar".into(),
+            ..Config::default()
+        };
+        let mut app = App {
+            draft: Config {
+                jar: "/fixture/reviewed.jar".into(),
+                ..config.clone()
+            },
+            config,
+            config_path: Some(directory.path().join("settings.json")),
+            ..App::default()
+        };
+        let _ = app.update(Message::Ui(Ui::Save));
+        assert_eq!(app.config.jar, "/fixture/approved.jar");
+        assert!(!app.can_start());
+        let _ = app.update(Message::Ui(Ui::StartStop));
+        assert!(app.activity.is_none());
+        let _ = app.update(Message::Ui(Ui::ChooseTheme(Preference::AquaGraphite)));
+        assert_eq!(app.config.theme, Preference::AquaGraphite);
+        let _ = app.update(Message::Saved(false));
+        let queued = app.saving.as_ref().unwrap();
+        assert!(!queued.approve_backend);
+        assert_eq!(queued.snapshot.jar, "/fixture/approved.jar");
+        assert_eq!(queued.snapshot.theme, Preference::AquaGraphite);
+        let _ = app.update(Message::Saved(true));
+        assert_eq!(app.config.jar, "/fixture/approved.jar");
+        assert_eq!(app.draft.jar, "/fixture/reviewed.jar");
+        assert!(app.settings_message.unwrap().contains("could not be saved"));
+        assert!(!app.appearance_error);
+        assert!(app.can_start());
+    }
+
+    #[test]
+    fn queued_explicit_saves_only_apply_the_snapshots_that_succeeded() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut app = App {
+            config_path: Some(directory.path().join("settings.json")),
+            draft: Config {
+                groups: "42".into(),
+                ..Config::default()
+            },
+            ..App::default()
+        };
+        let _ = app.update(Message::Ui(Ui::Save));
+        let _ = app.update(Message::Ui(Ui::Edit(Field::Groups, "43".into())));
+        let _ = app.update(Message::Ui(Ui::Save));
+        let _ = app.update(Message::Ui(Ui::Edit(Field::Groups, "44".into())));
+        let _ = app.update(Message::Saved(true));
+        assert_eq!(app.config.groups, "42");
+        assert!(!app.can_start());
+        let _ = app.update(Message::Saved(true));
+        assert_eq!(app.config.groups, "43");
+        assert_eq!(app.draft.groups, "44");
+        assert!(app.can_start());
+    }
+
+    #[test]
     fn unreadable_library_cannot_be_selected() {
         let mut app = App {
             libraries: vec![Library {
@@ -918,6 +1031,6 @@ mod tests {
         assert_eq!(app.page, Page::Settings);
         assert_eq!((&*app.config.user, &*app.config.groups), ("42", "100"));
         assert_eq!((&*app.draft.user, &*app.draft.groups), ("auto", "auto"));
-        assert!(!app.saving);
+        assert!(app.saving.is_none());
     }
 }
