@@ -3,7 +3,7 @@
 The initial target is Linux x86_64. The following commands install stable Rust, Java 21, Maven and native graphics libraries on Arch-based distributions.
 
 ```fish
-sudo pacman -S --needed rustup jdk21-openjdk maven python fontconfig ttf-dejavu wayland libxkbcommon libx11 libxcb libxrandr libxi libxcursor libxinerama libsecret
+sudo pacman -S --needed rustup jdk21-openjdk maven python fontconfig ttf-dejavu wayland libxkbcommon libxkbcommon-x11 libx11 libxcb libxrandr libxi libxcursor libxinerama libsecret
 rustup toolchain install stable --profile minimal --component rustfmt --component clippy
 ```
 

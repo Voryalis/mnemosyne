@@ -33,5 +33,5 @@ jobs:
       - name: Verify native settings with Xvfb
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb xdotool
+          sudo apt-get install -y --no-install-recommends xvfb xdotool libxkbcommon-x11-0
           python3 -B desktop/tools/check-settings-approval-x11.py target/release/mnemosyne-desktop
