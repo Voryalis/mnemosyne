@@ -8,7 +8,7 @@ MNEMOSYNE uses a compositor-managed window with a compact toolbar, sidebar, scro
 | Sidebar | Workspace, Maintenance and System sections with original line icons and a selected row |
 | Overview | Actual backend version when connected, local MCP status, Zotero check status, access mode and readable library count after successful discovery |
 | Libraries | Name, alias and permissions, with paged collections and references for a selected readable library |
-| Research | Paged bibliographic search, reference metadata, citation and URL copying, and attachment and note listings |
+| Research | Paged bibliographic search, reference metadata, citation and URL copying, attachment listings, and bounded plain-text note reading |
 | Duplicates | Read-only candidates and matching fields from a bounded scan of the first 100 references |
 | Other maintenance | Explanations of future desktop workflows, with the released MCP tools available separately |
 | Environment setup | Cached discovery, reviewed backend and route drafts, masked key management, and explicit start, check and library navigation |
@@ -40,3 +40,5 @@ The 11 screens rendered in all three themes at 1920 × 1080, 1280 × 800, 960 ×
 The X11 run resized the same window across breakpoints in both directions and verified editing and saving a long synthetic JAR path at narrow width in each theme. At 640 × 720, a separate interaction check verified the theme dropdown, the navigation toggle, and preparation of automatic routes without changing the saved configuration. The Weston check exercised native Wayland input and buffer presentation. The sprint also exercised XWayland under nested Weston. Hyprland remains a local retest.
 
 The sprint added 1200, 1000 and 900 logical-pixel boundary cases to the 1× X11 and nested Weston matrix. The synthetic X11 interaction run covered collection hierarchy, short-page navigation, search, citation metadata, attachment listing, an empty note list, duplicate matches and cancellation while waiting for a reply. The cancellation check verified that the desktop-owned fixture exited. An isolated D-Bus Secret Service session also accepted store, replace, lookup and removal commands with synthetic keys. The fixture used an in-memory collection, so persistence in the workstation keyring remains a local acceptance check. [Narrow Research screenshot](screenshots/research-narrow.png)
+
+The note reader requests plain text in chunks of up to 2,048 UTF-16 code units. It is available from a reference’s Notes list and keeps navigation back to that list. Copy text is explicit and copies only the displayed chunk. [Synthetic note reader screenshot](screenshots/research-note.png)

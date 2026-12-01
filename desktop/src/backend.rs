@@ -471,6 +471,10 @@ mod tests {
                 kind: ChildKind::Notes,
                 start: 0,
             },
+            Query::Note {
+                key: key.into(),
+                offset: 0,
+            },
             Query::Duplicates,
         ];
         for (name, args) in queries

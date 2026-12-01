@@ -1,6 +1,6 @@
 use crate::{
     Activity, App, Page, Ui,
-    research::{ChildKind, Query, Reply},
+    research::{ChildKind, Query, Reply, valid_item_key},
     theme::{self, Tokens},
 };
 use iced::{
@@ -297,6 +297,25 @@ fn research_result<'a>(
                     .map(String::as_str)
                     .collect::<Vec<_>>()
                     .join(" · ");
+                if *kind == ChildKind::Notes {
+                    rows = rows.push(result_row(
+                        title.to_owned(),
+                        description,
+                        action(
+                            "Read note",
+                            t,
+                            (enabled && valid_item_key(&item.key)).then(|| {
+                                Ui::Read(Query::Note {
+                                    key: item.key.clone(),
+                                    offset: 0,
+                                })
+                            }),
+                        ),
+                        index,
+                        t,
+                    ));
+                    continue;
+                }
                 rows = rows.push(
                     container(
                         column![
@@ -328,6 +347,36 @@ fn research_result<'a>(
             (
                 title,
                 page.items.is_empty().then_some("No entries on this page."),
+            )
+        }
+        Reply::Note(chunk) => {
+            if !chunk.text.is_empty() {
+                rows = rows.push(
+                    container(
+                        column![
+                            text(&chunk.text)
+                                .size(theme::TEXT)
+                                .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+                            action("Copy text", t, Some(Ui::CopyResearch(chunk.text.clone()))),
+                        ]
+                        .spacing(8),
+                    )
+                    .padding(11),
+                );
+            }
+            if chunk.truncated {
+                rows = rows.push(
+                    container(
+                        text("The backend reached its maximum readable offset.")
+                            .size(theme::SMALL)
+                            .color(t.secondary),
+                    )
+                    .padding(8),
+                );
+            }
+            (
+                "Note text",
+                chunk.text.is_empty().then_some("This note has no text."),
             )
         }
         Reply::Duplicates(scan) => {
@@ -391,14 +440,19 @@ fn research_result<'a>(
         navigation = navigation.push(action("Back", t, enabled.then_some(Ui::BackToResults)));
     }
     if previous.is_some() || next.is_some() {
+        let (previous_label, next_label) = if matches!(reply, Reply::Note(_)) {
+            ("Previous chunk", "Next chunk")
+        } else {
+            ("Previous page", "Next page")
+        };
         navigation = navigation
             .push(action(
-                "Previous page",
+                previous_label,
                 t,
                 previous.filter(|_| enabled).map(Ui::Read),
             ))
             .push(action(
-                "Next page",
+                next_label,
                 t,
                 next.filter(|_| enabled).map(Ui::Read),
             ));

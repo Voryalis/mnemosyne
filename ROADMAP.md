@@ -13,7 +13,7 @@
 ## v0.2.0 implementation order
 
 1. Package the [graphical onboarding workflow](docs/desktop-architecture.md#environment-discovery-and-onboarding) with bundled backend resources, validated proxy guidance, installation testing, and a first-run path into the workspace.
-2. Extend the collection and reference browser with document reading, note contents and richer citation exports.
+2. Extend the collection and reference browser with attachment text reading and richer citation exports.
 3. Add read-only maintenance inspection, evidence verification and backup previews.
 4. Build reviewed planning and confirmation flows, followed by disposable-group write verification.
 5. Package and test Linux installation, migration and updates.

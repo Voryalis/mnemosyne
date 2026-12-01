@@ -2,6 +2,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 const LIMIT: usize = 20;
+const NOTE_CHUNK: usize = 2048;
+const MAX_NOTE_OFFSET: usize = 5_000_000;
 
 #[derive(Clone, PartialEq, Eq)]
 pub enum Query {
@@ -23,6 +25,10 @@ pub enum Query {
         key: String,
         kind: ChildKind,
         start: usize,
+    },
+    Note {
+        key: String,
+        offset: usize,
     },
     Duplicates,
 }
@@ -68,6 +74,10 @@ impl Query {
                 "list_notes",
                 json!({"library": library, "parent": key, "start": start, "limit": LIMIT}),
             ),
+            Self::Note { key, offset } => (
+                "read_note",
+                json!({"library": library, "key": key, "offset": offset, "chars": NOTE_CHUNK}),
+            ),
             Self::Duplicates => (
                 "detect_duplicates",
                 json!({"library": library, "limit": 100}),
@@ -91,7 +101,11 @@ impl Query {
                 kind: *kind,
                 start,
             }),
-            Self::Detail { .. } | Self::Duplicates => None,
+            Self::Note { key, .. } if start <= MAX_NOTE_OFFSET => Some(Self::Note {
+                key: key.clone(),
+                offset: start,
+            }),
+            Self::Detail { .. } | Self::Note { .. } | Self::Duplicates => None,
         }
     }
 
@@ -101,6 +115,7 @@ impl Query {
             | Self::References { start, .. }
             | Self::Search { start, .. }
             | Self::Children { start, .. } => *start,
+            Self::Note { offset, .. } => *offset,
             _ => 0,
         }
     }
@@ -118,6 +133,13 @@ impl Query {
                 Self::Detail { .. },
                 Self::References { .. } | Self::Search { .. } | Self::Duplicates
             ) | (Self::Children { .. }, Self::Detail { .. })
+                | (
+                    Self::Note { .. },
+                    Self::Children {
+                        kind: ChildKind::Notes,
+                        ..
+                    }
+                )
         )
     }
 }
@@ -170,9 +192,12 @@ pub struct SearchHit {
 impl SearchHit {
     pub fn key(&self, library: &str) -> Option<&str> {
         let (route, key) = self.id.split_once('/')?;
-        (route == library && key.len() == 8 && key.bytes().all(|byte| byte.is_ascii_alphanumeric()))
-            .then_some(key)
+        (route == library && valid_item_key(key)).then_some(key)
     }
+}
+
+pub fn valid_item_key(key: &str) -> bool {
+    key.len() == 8 && key.bytes().all(|byte| byte.is_ascii_alphanumeric())
 }
 
 #[derive(Deserialize, Default)]
@@ -243,7 +268,17 @@ pub enum Reply {
     Search(SearchPage),
     Detail(Item<Reference>),
     Children(ChildKind, Page<Child>),
+    Note(NoteChunk),
     Duplicates(DuplicateScan),
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NoteChunk {
+    pub text: String,
+    pub offset: usize,
+    pub next_offset: Option<usize>,
+    pub truncated: bool,
 }
 
 #[derive(Deserialize)]
@@ -269,6 +304,13 @@ impl Reply {
             Query::Children { kind, .. } => {
                 serde_json::from_value(data).map(|page| Self::Children(*kind, page))
             }
+            Query::Note { offset, .. } => {
+                let chunk: NoteChunk = serde_json::from_value(data)?;
+                if chunk.offset != *offset || chunk.text.encode_utf16().count() > NOTE_CHUNK {
+                    return Err(serde::de::Error::custom("Invalid note response bounds"));
+                }
+                Ok(Self::Note(chunk))
+            }
             Query::Duplicates => serde_json::from_value(data).map(Self::Duplicates),
         }
     }
@@ -279,6 +321,10 @@ impl Reply {
             Self::References(page) => page.next_start,
             Self::Search(page) => page.next_start,
             Self::Children(_, page) => page.next_start,
+            Self::Note(chunk) => chunk.next_offset.filter(|next| {
+                !chunk.truncated
+                    && chunk.offset.checked_add(chunk.text.encode_utf16().count()) == Some(*next)
+            }),
             Self::Detail(_) | Self::Duplicates(_) => None,
         }?;
         (start > query.start()).then(|| query.page(start)).flatten()
@@ -322,6 +368,37 @@ mod tests {
         assert_eq!(offsets, [0, 7]);
         update_offsets(&mut offsets, 27, 7);
         assert_eq!(offsets, [0]);
+    }
+
+    #[test]
+    fn note_reads_use_bounded_utf16_offsets() {
+        let query = Query::Note {
+            key: "FIXTURE1".into(),
+            offset: 7,
+        };
+        assert_eq!(
+            query.call("group:42"),
+            (
+                "read_note",
+                json!({"library":"group:42","key":"FIXTURE1","offset":7,"chars":2048}),
+            )
+        );
+        let data = json!({"text":"📚x","offset":7,"nextOffset":10,"truncated":false});
+        let chunk = Reply::parse(&query, data.clone()).unwrap();
+        assert_eq!(chunk.next(&query).unwrap().start(), 10);
+        assert!(query.page(MAX_NOTE_OFFSET + 1).is_none());
+
+        let mut wrong_offset = data.clone();
+        wrong_offset["offset"] = json!(0);
+        assert!(Reply::parse(&query, wrong_offset).is_err());
+        let mut wrong_next = data;
+        wrong_next["nextOffset"] = json!(9);
+        assert!(
+            Reply::parse(&query, wrong_next)
+                .unwrap()
+                .next(&query)
+                .is_none()
+        );
     }
 
     #[test]
