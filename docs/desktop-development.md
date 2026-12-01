@@ -85,5 +85,6 @@ Use the absolute path to the reviewed checkout. Keep secrets in Secret Service o
 
 - In Hyprland compare native Wayland `--display-backend wayland` and the temporary XWayland workaround `--display-backend x11`. Hover the sidebar, toolbar, theme dropdown and fields, then scroll Setup. Repeat at the actual fractional scale and tiled width. [Rendering protocol](wayland-rendering.md)
 - Tile wide and narrow, verify label and toolbar fit across the 900 and 1200 logical-pixel edges, then navigate and edit a long path using the keyboard. Switch through all three themes and restart to check persistence.
-- On a disposable desktop profile, review a proposed JAR path and automatic routes. Confirm each stays a draft until saved. With an unlocked keyring, save, replace and remove a test credential, restarting the owned session after changes.
+- On a disposable desktop profile, review a proposed JAR path and automatic routes. Confirm each stays a draft until saved.
+- Test save, replace and removal with a synthetic credential in a separate test login or an isolated D-Bus Secret Service session. A temporary desktop configuration directory still uses the shared MNEMOSYNE keyring entry in the current login session. Restart the owned backend after credential changes.
 - Start the reviewed read-only backend, check connectivity, select a readable library, page through collections and references, and try a search, reference details and a duplicate scan. Cancel an outstanding read and verify only the desktop-owned session closes.

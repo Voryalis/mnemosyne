@@ -16,7 +16,7 @@ use config::{Config, Preference};
 use iced::{Element, Subscription, Task, system, window};
 use icons::Icon;
 use layout::Layout;
-use std::{path::PathBuf, time::Duration};
+use std::{io::ErrorKind, path::PathBuf, time::Duration};
 use tokio::sync::oneshot;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -126,7 +126,7 @@ enum Message {
     WindowSized(iced::Size),
     EnvironmentScanned(environment::Report),
     KeyringChanged(keyring::Change, Result<(), keyring::Error>),
-    Saved(bool),
+    Saved(Result<(), ErrorKind>),
     Probed(bool),
     Started(Result<Client, Problem>),
     Stopped,
@@ -325,16 +325,16 @@ impl App {
                     } else {
                         Config::save_theme(&path, snapshot.theme)
                     }
-                    .is_ok()
+                    .map_err(|error| error.kind())
                 })
                 .await
-                .unwrap_or(false)
+                .unwrap_or(Err(ErrorKind::Other))
             },
             Message::Saved,
         )
     }
 
-    fn finish_save(&mut self, success: bool) -> Task<Message> {
+    fn finish_save(&mut self, result: Result<(), ErrorKind>) -> Task<Message> {
         let Some(PendingSave {
             mut snapshot,
             approve_backend,
@@ -342,6 +342,7 @@ impl App {
         else {
             return Task::none();
         };
+        let success = result.is_ok();
         let latest_theme = self.config.theme;
         if !approve_backend {
             self.appearance_error = !success;
@@ -349,10 +350,20 @@ impl App {
         let mut probe = Task::none();
         let mut scan = Task::none();
         if approve_backend {
-            self.settings_message = Some(if success {
-                "Backend settings saved."
-            } else {
-                "Backend settings could not be saved. Check configuration directory permissions."
+            self.settings_message = Some(match result {
+                Ok(()) => "Backend settings saved.",
+                Err(ErrorKind::TimedOut) => {
+                    "Another window has locked the settings file. Try saving again."
+                }
+                Err(ErrorKind::InvalidData) => {
+                    "Backend settings could not be saved. Repair the existing settings file first."
+                }
+                Err(ErrorKind::PermissionDenied) => {
+                    "Backend settings could not be saved. Check settings file and directory permissions."
+                }
+                Err(_) => {
+                    "Backend settings could not be saved. Check the configuration directory and available storage."
+                }
             });
             if success {
                 snapshot.theme = latest_theme;
@@ -926,12 +937,12 @@ mod tests {
         assert!(app.activity.is_none());
         let _ = app.update(Message::Ui(Ui::ChooseTheme(Preference::AquaGraphite)));
         assert_eq!(app.config.theme, Preference::AquaGraphite);
-        let _ = app.update(Message::Saved(false));
+        let _ = app.update(Message::Saved(Err(ErrorKind::PermissionDenied)));
         let queued = app.saving.as_ref().unwrap();
         assert!(!queued.approve_backend);
         assert_eq!(queued.snapshot.jar, "/fixture/approved.jar");
         assert_eq!(queued.snapshot.theme, Preference::AquaGraphite);
-        let _ = app.update(Message::Saved(true));
+        let _ = app.update(Message::Saved(Ok(())));
         assert_eq!(app.config.jar, "/fixture/approved.jar");
         assert_eq!(app.draft.jar, "/fixture/reviewed.jar");
         assert!(app.settings_message.unwrap().contains("could not be saved"));
@@ -955,16 +966,16 @@ mod tests {
         let _ = app.update(Message::Ui(Ui::Save));
         let _ = app.update(Message::Ui(Ui::Edit(Field::Groups, "44".into())));
         let _ = app.update(Message::Ui(Ui::ChooseTheme(Preference::ObsidianGraphite)));
-        let _ = app.update(Message::Saved(true));
+        let _ = app.update(Message::Saved(Ok(())));
         assert_eq!(app.config.groups, "42");
         assert!(!app.can_start());
-        let _ = app.update(Message::Saved(true));
+        let _ = app.update(Message::Saved(Ok(())));
         assert_eq!(app.config.groups, "43");
         assert_eq!(app.draft.groups, "44");
         let appearance = app.saving.as_ref().unwrap();
         assert!(!appearance.approve_backend);
         assert_eq!(appearance.snapshot.theme, Preference::ObsidianGraphite);
-        let _ = app.update(Message::Saved(true));
+        let _ = app.update(Message::Saved(Ok(())));
         assert!(app.can_start());
     }
 
@@ -982,7 +993,7 @@ mod tests {
             ..App::default()
         };
         let _ = app.update(Message::Ui(Ui::Save));
-        let _ = app.update(Message::Saved(true));
+        let _ = app.update(Message::Saved(Ok(())));
 
         let _ = app.update(Message::EnvironmentScanned(environment::Report {
             findings: Vec::new(),

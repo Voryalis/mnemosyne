@@ -251,6 +251,20 @@ mod tests {
     }
 
     #[test]
+    fn settings_contention_times_out_without_replacing_the_profile() {
+        let directory = tempfile::tempdir().unwrap();
+        let profile = directory.path().join("desktop");
+        let path = profile.join("settings.json");
+        Config::save_theme(&path, Preference::AquaGraphite).unwrap();
+        let lock = write_lock(&profile).unwrap();
+        let result = Config::save_theme(&path, Preference::ObsidianGraphite);
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert_eq!(Config::load(&path).unwrap().theme, Preference::AquaGraphite);
+        drop(lock);
+        Config::save_theme(&path, Preference::ObsidianGraphite).unwrap();
+    }
+
+    #[test]
     fn rejects_embedded_proxy_credentials_and_unknown_fields() {
         for proxy in [
             "http://a:b@host:80",

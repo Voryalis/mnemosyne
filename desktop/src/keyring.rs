@@ -106,7 +106,7 @@ pub async fn change(action: Change, secret: String) -> Result<(), Error> {
 pub async fn lookup() -> Option<std::ffi::OsString> {
     let output = run(command("lookup"), None).await.ok()?;
     let key = output.trim_end_matches(['\r', '\n']);
-    (!key.is_empty() && !key.contains(['\r', '\n', '\0'])).then(|| key.into())
+    valid_key(key).then(|| key.into())
 }
 
 #[cfg(test)]
