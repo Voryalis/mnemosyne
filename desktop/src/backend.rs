@@ -92,7 +92,7 @@ pub struct Client {
     output: BufReader<ChildStdout>,
     next_id: u64,
     pub version: String,
-    session_lock: Option<fs::File>,
+    _session_lock: Option<fs::File>,
 }
 
 impl std::fmt::Debug for Client {
@@ -153,7 +153,11 @@ pub fn jar_candidates(config: &Config) -> Vec<PathBuf> {
     candidates
 }
 
-pub async fn start(config: Config, settings_path: Option<PathBuf>) -> Result<Client, Problem> {
+pub async fn start(
+    config: Config,
+    settings_path: Option<PathBuf>,
+    mut cancel: tokio::sync::oneshot::Receiver<()>,
+) -> Result<Client, Problem> {
     let (user, groups) = library_routes(&config);
     let mut config = Config {
         user,
@@ -181,15 +185,20 @@ pub async fn start(config: Config, settings_path: Option<PathBuf>) -> Result<Cli
     let key = if let Some(value) = configured_key {
         Some(value)
     } else {
-        crate::keyring::lookup().await
+        tokio::select! {
+            biased;
+            _ = &mut cancel => return Err(Problem::Canceled),
+            key = crate::keyring::lookup() => key,
+        }
     };
     if (config.user == "auto" || config.groups == "auto") && key.is_none() {
         return Err(Problem::CredentialsUnavailable);
     }
     let command = owned_java_command(&jar, config, key);
-    let mut client = Client::launch(command, REQUEST_TIMEOUT).await?;
-    client.session_lock = Some(lock);
-    Ok(client)
+    Client::launch_cancellable(command, REQUEST_TIMEOUT, Some(lock), async {
+        let _ = cancel.await;
+    })
+    .await
 }
 
 fn owned_java_command(jar: &Path, config: Config, key: Option<OsString>) -> Command {
@@ -235,7 +244,23 @@ fn session_lock(settings_path: &Path) -> Result<fs::File, Problem> {
 }
 
 impl Client {
-    async fn launch(mut command: Command, deadline: Duration) -> Result<Self, Problem> {
+    #[cfg(test)]
+    async fn launch(command: Command, deadline: Duration) -> Result<Self, Problem> {
+        Self::launch_cancellable(command, deadline, None, std::future::pending()).await
+    }
+
+    async fn launch_cancellable(
+        mut command: Command,
+        deadline: Duration,
+        session_lock: Option<fs::File>,
+        cancel: impl Future<Output = ()>,
+    ) -> Result<Self, Problem> {
+        tokio::pin!(cancel);
+        tokio::select! {
+            biased;
+            _ = &mut cancel => return Err(Problem::Canceled),
+            () = std::future::ready(()) => {}
+        }
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -257,9 +282,9 @@ impl Client {
             output,
             next_id: 0,
             version: String::new(),
-            session_lock: None,
+            _session_lock: session_lock,
         };
-        let result = timeout(deadline, async {
+        let handshake = async {
             let reply = client.request("initialize", json!({
                 "protocolVersion": "2025-03-26",
                 "capabilities": {},
@@ -287,10 +312,16 @@ impl Client {
             client
                 .send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}))
                 .await
-        })
-        .await
-        .map_err(|_| Problem::Timeout)?;
-        result?;
+        };
+        let result = tokio::select! {
+            biased;
+            _ = &mut cancel => Err(Problem::Canceled),
+            handshake = timeout(deadline, handshake) => handshake.unwrap_or(Err(Problem::Timeout)),
+        };
+        if let Err(problem) = result {
+            client.stop().await;
+            return Err(problem);
+        }
         Ok(client)
     }
 
@@ -324,7 +355,17 @@ impl Client {
                 return Err(Problem::Protocol);
             }
             if frame["id"] == id {
-                return frame.get("result").cloned().ok_or(Problem::Protocol);
+                return match (frame.get("result"), frame.get("error")) {
+                    (Some(result), None) => Ok(result.clone()),
+                    (None, Some(error))
+                        if method == "tools/call"
+                            && error["code"].as_i64().is_some()
+                            && error["message"].is_string() =>
+                    {
+                        Err(Problem::ReadTool)
+                    }
+                    _ => Err(Problem::Protocol),
+                };
             }
         }
         Err(Problem::Protocol)
@@ -566,6 +607,10 @@ printf '%s
 read -r line
 printf '%s
 ' '{"jsonrpc":"2.0","id":2,"result":{"isError":true,"content":[{"text":"synthetic-private-detail"}]}}'
+read -r line
+printf '%s\n' '{"jsonrpc":"2.0","id":3,"error":{"code":-32602,"message":"synthetic-private-detail"}}'
+read -r line
+printf '%s\n' '{"jsonrpc":"2.0","id":4,"result":{"structuredContent":{"items":[],"nextStart":null}}}'
 while read -r line; do :; done"#;
         let mut client = Client::launch(command(fixture), REQUEST_TIMEOUT)
             .await
@@ -577,6 +622,14 @@ while read -r line; do :; done"#;
         assert!(matches!(
             client.read("group:42", &query).await,
             Err(Problem::ReadTool)
+        ));
+        let (_cancel, receiver) = tokio::sync::oneshot::channel();
+        let (session, result) = client.read_cancellable("group:42", &query, receiver).await;
+        assert!(matches!(result, Err(Problem::ReadTool)));
+        let mut client = session.expect("a framed tool error keeps the session open");
+        assert!(matches!(
+            client.read("group:42", &query).await,
+            Ok(Reply::Collections(_))
         ));
         let (cancel, receiver) = tokio::sync::oneshot::channel();
         cancel.send(()).unwrap();
@@ -643,6 +696,52 @@ printf '%s' '{"jsonrpc":"2.0","id":1'
             ..Config::default()
         };
         assert_eq!(jar_candidates(&config).first(), Some(&path));
+    }
+
+    #[tokio::test]
+    async fn startup_cancellation_holds_session_lock_until_the_child_exits() {
+        let directory = tempfile::tempdir().unwrap();
+        let profile = directory.path().join("settings.json");
+        let ready = directory.path().join("initialize-sent");
+        let eof = directory.path().join("input-closed");
+        let leave = directory.path().join("finish-shutdown");
+        let lock = session_lock(&profile).unwrap();
+        let mut fixture = command(
+            r#"read -r line
+: > "$READY"
+while read -r line; do :; done
+: > "$EOF"
+while [ ! -f "$LEAVE" ]; do sleep 0.01; done"#,
+        );
+        fixture
+            .env("READY", &ready)
+            .env("EOF", &eof)
+            .env("LEAVE", &leave);
+        let (cancel, canceled) = tokio::sync::oneshot::channel();
+        let launch = tokio::spawn(Client::launch_cancellable(
+            fixture,
+            REQUEST_TIMEOUT,
+            Some(lock),
+            async {
+                let _ = canceled.await;
+            },
+        ));
+        let wait_for = |path: PathBuf| async move {
+            timeout(Duration::from_secs(1), async {
+                while !path.exists() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap();
+        };
+        wait_for(ready).await;
+        cancel.send(()).unwrap();
+        wait_for(eof).await;
+        assert_eq!(session_lock(&profile).unwrap_err(), Problem::SessionOwned);
+        fs::write(leave, b"").unwrap();
+        assert_eq!(launch.await.unwrap().unwrap_err(), Problem::Canceled);
+        assert!(session_lock(&profile).is_ok());
     }
 
     #[tokio::test]

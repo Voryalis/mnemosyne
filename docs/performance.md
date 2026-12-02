@@ -47,3 +47,18 @@ The optimized sprint build was measured on the same Debian 13 Xvfb environment w
 | Java 21 backend RSS / PSS | 121,436 / 119,974 KiB |
 
 The GUI exercised bounded discovery and research with synthetic responses, including cancellation while waiting for a response. The fixture validates responsiveness and process cleanup qualitatively. These results leave live network latency, compositor frame pacing, and CachyOS RSS to local verification.
+
+
+## Paired desktop measurements
+
+The optimized baseline (`ae152fb`) and follow-up (`7230684`) ran in fresh profiles on the same Debian 13 host. Xvfb measured a 1440 × 960 output at 1×. Sway 1.10.1 with wlroots and Pixman measured an 800 × 900 physical output at 1.25× (640 × 720 logical). The X11 timer stopped at window mapping. The Wayland timer stopped at the first full-size buffer submission in the protocol trace. Each idle CPU sample lasted 20 seconds with Java stopped. OS page caches stayed intact.
+
+| Measurement | Baseline | Follow-up |
+| --- | ---: | ---: |
+| X11 idle desktop RSS | 16,652 KiB | 16,840 KiB |
+| Fractional Wayland idle desktop RSS | 18,572 KiB | 18,808 KiB |
+| X11 first mapping / three repeats | 163 ms / 51, 42, 45 ms | 41 ms / 50, 43, 42 ms |
+| Wayland first full-size buffer / three repeats | 420 ms / 52, 41, 41 ms | 417 ms / 84, 62, 41 ms |
+| Fractional Wayland idle CPU | 0.05% | 0.00% |
+
+These are single paired measurements and include launcher and polling overhead. A separate X11 sample settled at 17,040 KiB RSS for the desktop and 121,292 KiB RSS for its owned Java process. That sample used a synthetic route and an unreachable loopback proxy.

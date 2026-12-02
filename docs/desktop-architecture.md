@@ -17,7 +17,7 @@ The desktop starts a trusted local Java JAR with `java -jar … stdio` on explic
 
 Readiness requires a valid MCP initialize response with compatible protocol, backend identity, version and tool capability. Explicit connection checks call `refresh_libraries` and display its discovery status and returned permission flags. Use the separate discovery check to verify Zotero connectivity. The Java API groups authentication, proxy and upstream failures under one discovery outcome, which the UI reports with actionable checks. Manage tunnels externally.
 
-Tokio runs subprocess I/O away from the event thread. Startup and discovery have bounded waits, frames have a byte cap, and the UI allows one active operation. Canceling a connection check closes the owned session. Stop sends EOF, waits two seconds, then terminates the owned child if it remains. A three-second process check runs only while an owned session is ready. All process supervision uses the owned child handle.
+Tokio runs subprocess I/O away from the event thread. Startup and discovery have bounded waits, frames have a byte cap, and the UI allows one active operation. Canceling startup or a connection check closes the owned session. Startup retains the profile lock while cleaning up the child after cancellation, timeout, or a rejected handshake. Stop sends EOF, waits two seconds, then terminates the owned child if it remains. A three-second process check runs only while an owned session is ready. All process supervision uses the owned child handle.
 
 ## Settings and credential boundary
 

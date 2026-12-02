@@ -751,16 +751,7 @@ impl App {
                     self.cancel = Some(sender);
                     let config = self.config.clone();
                     let path = self.config_path.clone();
-                    Task::perform(
-                        async move {
-                            tokio::select! {
-                                biased;
-                                _ = receiver => Err(Problem::Canceled),
-                                result = backend::start(config, path) => result,
-                            }
-                        },
-                        Message::Started,
-                    )
+                    Task::perform(backend::start(config, path, receiver), Message::Started)
                 } else {
                     Task::none()
                 }
