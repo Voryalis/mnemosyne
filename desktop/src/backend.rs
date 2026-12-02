@@ -701,7 +701,7 @@ printf '%s' '{"jsonrpc":"2.0","id":1'
     #[tokio::test]
     async fn startup_cancellation_holds_session_lock_until_the_child_exits() {
         let directory = tempfile::tempdir().unwrap();
-        let profile = directory.path().join("settings.json");
+        let profile = directory.path().join("desktop/settings.json");
         let ready = directory.path().join("initialize-sent");
         let eof = directory.path().join("input-closed");
         let leave = directory.path().join("finish-shutdown");
