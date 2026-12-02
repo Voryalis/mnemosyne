@@ -5,7 +5,7 @@ use crate::{
 };
 use iced::{
     Alignment, Element, Fill,
-    widget::{Button, Column, Row, column, container, pick_list, row, text, text_input},
+    widget::{Column, Row, column, container, pick_list, row, text, text_input},
 };
 
 use super::{action, heading, panel, picker_style};
@@ -27,7 +27,7 @@ pub(super) fn workspace(app: &App, t: Tokens) -> Element<'_, Ui> {
                 .color(t.secondary),
         );
     } else {
-        content = content.push(
+        let mut library_picker = Column::new().spacing(10).push(
             pick_list(aliases, app.library_choice.clone(), Ui::SelectLibrary)
                 .placeholder("Choose a readable library")
                 .text_size(theme::TEXT)
@@ -39,17 +39,19 @@ pub(super) fn workspace(app: &App, t: Tokens) -> Element<'_, Ui> {
             .iter()
             .find(|entry| Some(&entry.alias) == app.library_choice.as_ref() && entry.read)
         {
-            content = content.push(
+            library_picker = library_picker.push(
                 text(&selected.name)
                     .size(theme::SMALL)
                     .color(t.secondary)
                     .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
             );
         }
+        content = content.push(library_picker);
         content = match app.page {
             Page::Research => content
                 .push(
                     text_input("Search titles, creators or years", &app.search_input)
+                        .id(crate::keyboard_focus::SEARCH_FIELD)
                         .width(Fill)
                         .size(theme::TEXT)
                         .padding([6, 8])
@@ -110,14 +112,13 @@ pub(super) fn workspace(app: &App, t: Tokens) -> Element<'_, Ui> {
         content = content.push(text(problem.description()).size(theme::TEXT).color(t.error));
     }
     let controls = panel("Read-only Zotero", container(content).padding(11), t);
+    let mut workspace = column![controls].spacing(12);
     if let Some(result) = &app.read_result
         && result.screen == app.page
     {
-        return column![controls, research_result(app, result, t, enabled),]
-            .spacing(12)
-            .into();
+        workspace = workspace.push(research_result(app, result, t, enabled));
     }
-    controls
+    workspace.into()
 }
 
 fn research_result<'a>(
@@ -463,7 +464,7 @@ fn research_result<'a>(
     panel(title, rows, t)
 }
 
-fn detail_action(key: &str, enabled: bool, t: Tokens) -> Button<'static, Ui> {
+fn detail_action(key: &str, enabled: bool, t: Tokens) -> Element<'static, Ui> {
     action(
         "Details",
         t,
@@ -478,7 +479,7 @@ fn detail_action(key: &str, enabled: bool, t: Tokens) -> Button<'static, Ui> {
 fn result_row<'a>(
     name: String,
     detail: String,
-    button: Button<'a, Ui>,
+    button: Element<'a, Ui>,
     index: usize,
     t: Tokens,
 ) -> Element<'a, Ui> {

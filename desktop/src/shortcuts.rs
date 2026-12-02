@@ -23,6 +23,9 @@ pub fn tab(event: Event, status: Status, _: window::Id) -> Option<Ui> {
     }) = event
         && key == Key::Named(Named::Tab)
         && status == Status::Ignored
+        && !modifiers.alt()
+        && !modifiers.control()
+        && !modifiers.logo()
     {
         return Some(Ui::Tab(!modifiers.shift()));
     }
@@ -30,6 +33,14 @@ pub fn tab(event: Event, status: Status, _: window::Id) -> Option<Ui> {
 }
 
 fn shortcut(key: Key<&str>, modifiers: Modifiers) -> Option<Ui> {
+    if modifiers.control()
+        && !modifiers.alt()
+        && !modifiers.logo()
+        && !modifiers.shift()
+        && matches!(key, Key::Character("f" | "F"))
+    {
+        return Some(Ui::FocusSearch);
+    }
     if !modifiers.alt() || modifiers.control() || modifiers.logo() {
         return None;
     }

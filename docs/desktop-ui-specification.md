@@ -17,7 +17,7 @@ MNEMOSYNE uses a compositor-managed window with a compact toolbar, sidebar, scro
 | Settings | Instant theme switching and editable JAR, library and proxy settings |
 | Status bar | Backend state, Zotero discovery state, access mode and desktop version |
 
-Alt+↑ and Alt+↓ navigate pages, Alt+T cycles themes and system mode, Alt+B starts, cancels or stops the owned backend, Alt+R checks Zotero, Alt+J rechecks the JAR, Alt+S opens Settings and Alt+D opens Diagnostics. In Settings, Tab and Shift+Tab advance or reverse field focus, and Enter saves backend settings. Alt+O opens Environment setup, Alt+Shift+O rescans, and Alt+A prepares automatic routes for review while on that screen. Alt+M expands or collapses navigation at narrow widths. Alt+L cycles readable library choices on Libraries, Research and Duplicates. Use the corresponding window controls if your compositor reserves a shortcut.
+Alt+↑ and Alt+↓ navigate pages, Alt+T cycles themes and system mode, Alt+B starts, cancels or stops the owned backend, Alt+R checks Zotero, Alt+J rechecks the JAR, Alt+S opens Settings and Alt+D opens Diagnostics. Tab and Shift+Tab move between available action buttons and inputs. Enter or Space activates a focused button. In Settings, Enter in a backend field saves the draft. Alt+O opens Environment setup, Alt+Shift+O rescans, and Alt+A prepares automatic routes for review while on that screen. Alt+M expands or collapses navigation at narrow widths. Alt+L cycles readable library choices on Libraries, Research and Duplicates. Ctrl+F opens Research and focuses its search field when readable libraries are available. Use the corresponding window controls if your compositor reserves a shortcut.
 
 Acceptance requires an X11 or Wayland window with usable scrolling on resize, three visibly distinct palettes with the same UI geometry, legible state labels, visible field focus and a durable theme preference. The X11 smoke check covered keyboard entry and saving at 750 × 550, then displayed a synthetic connection failure in Diagnostics. Screen-reader behavior and compositor-specific shortcut conflicts need platform validation. Native compositor window borders, close actions and scaling remain platform-managed.
 
@@ -31,7 +31,7 @@ Actual application captures for all three palettes are collected in the [design 
 | 900–1199 | 174 px sidebar, tighter toolbar spacing, and 15 px workspace padding |
 | Below 900 | Collapsible 48 px icon sidebar with tooltips, a compact toolbar, 10 px workspace padding, a theme dropdown, stacked form labels, and stacked library rows |
 
-Resize events select a breakpoint using logical dimensions. The content and navigation have independent vertical scroll areas. Opening a different screen returns the workspace to the top. Tab and Shift+Tab bring the focused field into view when the workspace is shorter than its content. Single-line text fields keep horizontal caret scrolling for long paths. The compositor owns decorations and tiling. The desktop requests a minimum window size of 520 × 400 logical pixels.
+Resize events select a breakpoint using logical dimensions. The content and navigation have independent vertical scroll areas. Opening a different screen returns the workspace to the top. Tab and Shift+Tab bring a focused input or button into view in its own scroll area, including the sidebar. Single-line text fields keep horizontal caret scrolling for long paths. The compositor owns decorations and tiling. The desktop requests a minimum window size of 520 × 400 logical pixels.
 
 ### Verification matrix
 
@@ -44,3 +44,5 @@ The sprint added 1200, 1000 and 900 logical-pixel boundary cases to the 1× X11 
 The note reader requests plain text in chunks of up to 2,048 UTF-16 code units. It is available from a reference’s Notes list and keeps navigation back to that list. A newly loaded chunk starts at the top even if the previous chunk was scrolled to its controls. Copy text is explicit and copies only the displayed chunk. [Synthetic note reader screenshot](screenshots/research-note.png)
 
 A Sway 1.10.1 headless run used native fractional Wayland at 1.25× and 1.5×. The same window resized through all eight target widths, the 520 × 400 minimum, and two wider return sizes. Each of the 11 screens rendered in all three themes at both scales. The test checked the actual logical and physical dimensions and captured a distinct rendered frame for each screen.
+
+At 520 × 400 logical pixels, reverse Tab revealed Save settings and Space saved an isolated profile under Xvfb and 1.25× native Wayland. The Wayland check covered all three palettes.

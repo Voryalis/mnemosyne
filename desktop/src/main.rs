@@ -2,6 +2,7 @@ mod backend;
 mod config;
 mod display;
 mod environment;
+mod focus_button;
 mod icons;
 mod keyboard_focus;
 mod keyring;
@@ -105,6 +106,7 @@ enum Ui {
     SelectLibrary(String),
     CycleLibrary,
     EditSearch(String),
+    FocusSearch,
     Search,
     Read(research::Query),
     BackToResults,
@@ -571,6 +573,9 @@ impl App {
                 self.search_input = value;
                 Task::none()
             }
+            Message::Ui(Ui::FocusSearch) => self
+                .open_page(Page::Research)
+                .chain(iced::widget::operation::focus(keyboard_focus::SEARCH_FIELD)),
             Message::Ui(Ui::Search)
                 if self.page == Page::Research && !self.search_input.trim().is_empty() =>
             {

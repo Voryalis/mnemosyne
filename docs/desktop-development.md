@@ -47,7 +47,7 @@ rustup run stable cargo build --workspace --release --locked
 
 Use a virtual environment for Python. The optional Rust environment variable checks the built Java backend's MCP handshake, read-only tool metadata, and discovery failure handling in an isolated process environment. The check uses a synthetic library ID, an empty credential environment, and an unreachable loopback proxy. The remaining Rust fixtures use generated local files and shell processes.
 
-On Linux, use the following smoke test after building the release binary. Install Xvfb and xdotool first. The script starts its own X11 display, writes a temporary profile, and uses a synthetic MCP subprocess. It checks that a rejected settings write keeps the previously approved JAR, that Alt+B leaves the focused path unchanged, and that a successful save activates the new path for the next start. Two windows sharing the profile verify that theme and backend saves preserve each other's changes.
+On Linux, use the following smoke test after building the release binary. Install Xvfb and xdotool first. The script starts its own X11 display, writes a temporary profile, and uses a synthetic MCP subprocess. It checks that a rejected settings write keeps the previously approved JAR, that Alt+B leaves the focused path unchanged, and that a successful save activates the new path for the next start. Two windows sharing the profile verify that theme and backend saves preserve each other's changes. The test also exercises reverse Tab and Space to save from a 520 × 400 window.
 
 ```fish
 python3 -B desktop/tools/check-settings-approval-x11.py ./target/release/mnemosyne-desktop

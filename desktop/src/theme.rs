@@ -256,7 +256,9 @@ mod tests {
                     "{foreground:?} on {background:?}"
                 );
             }
-            assert!(contrast(t.accent, t.control) >= 3.0);
+            for background in [t.control, t.sidebar, t.alternate] {
+                assert!(contrast(t.accent, background) >= 3.0);
+            }
         }
     }
 

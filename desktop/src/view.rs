@@ -3,6 +3,7 @@ mod research_view;
 use crate::{
     Activity, App, Field, Page, Preference, Ui, backend,
     environment::Status,
+    focus_button,
     icons::{Icon, icon},
     layout::Layout,
     theme::{self, Tokens},
@@ -21,10 +22,13 @@ pub fn view(app: &App) -> Element<'_, Ui> {
     let narrow = layout.narrow();
     let toolbar_settings: Element<'_, Ui> = if narrow {
         tooltip(
-            button(icon(Icon::Settings, t.accent, 15))
-                .padding([7, 8])
-                .on_press(Ui::Navigate(Page::Settings))
-                .style(move |_, state| t.button(state, false, false)),
+            focus_button::wrap(
+                button(icon(Icon::Settings, t.accent, 15))
+                    .padding([7, 8])
+                    .style(move |_, state| t.button(state, false, false)),
+                Some(Ui::Navigate(Page::Settings)),
+                t.accent,
+            ),
             container(text("Settings · Alt+S").size(theme::SMALL))
                 .padding(4)
                 .style(move |_| t.surface(t.panel)),
@@ -32,7 +36,7 @@ pub fn view(app: &App) -> Element<'_, Ui> {
         )
         .into()
     } else {
-        action("Settings", t, Some(Ui::Navigate(Page::Settings))).into()
+        action("Settings", t, Some(Ui::Navigate(Page::Settings)))
     };
     let toolbar = container(
         row![
@@ -118,7 +122,11 @@ fn divider(t: Tokens) -> Element<'static, Ui> {
         .into()
 }
 
-fn action(label: &str, t: Tokens, on_press: Option<Ui>) -> Button<'_, Ui> {
+fn action(label: &str, t: Tokens, on_press: Option<Ui>) -> Element<'_, Ui> {
+    focus_button::wrap(action_button(label, t), on_press, t.accent)
+}
+
+fn action_button(label: &str, t: Tokens) -> Button<'_, Ui> {
     button(
         text(label)
             .size(theme::TEXT)
@@ -127,7 +135,6 @@ fn action(label: &str, t: Tokens, on_press: Option<Ui>) -> Button<'_, Ui> {
     .clip(true)
     .height(theme::CONTROL)
     .padding([6, 10])
-    .on_press_maybe(on_press)
     .style(move |_, status| t.button(status, false, false))
 }
 
@@ -146,12 +153,11 @@ fn sidebar(app: &App, t: Tokens, layout: Layout) -> Element<'_, Ui> {
             "Collapse navigation · Alt+M"
         };
         groups = groups.push(tooltip(
-            action(
-                if icons_only { "»" } else { "« Collapse" },
-                t,
+            focus_button::wrap(
+                action_button(if icons_only { "»" } else { "« Collapse" }, t).width(Fill),
                 Some(Ui::ToggleSidebar),
-            )
-            .width(Fill),
+                t.accent,
+            ),
             container(text(label).size(theme::SMALL))
                 .padding(4)
                 .style(move |_| t.surface(t.panel)),
@@ -185,8 +191,12 @@ fn sidebar(app: &App, t: Tokens, layout: Layout) -> Element<'_, Ui> {
                 .height(theme::CONTROL)
                 .padding([6, if icons_only { 10 } else { 5 }])
                 .clip(true)
-                .on_press(Ui::Navigate(page))
                 .style(move |_, status| t.button(status, selected, true));
+            let item = focus_button::wrap(
+                item,
+                Some(Ui::Navigate(page)),
+                if selected { t.selected_text } else { t.accent },
+            );
             if icons_only {
                 group = group.push(tooltip(
                     item,
@@ -201,12 +211,16 @@ fn sidebar(app: &App, t: Tokens, layout: Layout) -> Element<'_, Ui> {
         }
         groups = groups.push(group);
     }
-    container(scrollable(groups).height(Fill))
-        .width(layout.sidebar(app.sidebar_expanded))
-        .height(Fill)
-        .padding([8, if layout == Layout::Wide { 9 } else { 5 }])
-        .style(move |_| t.surface(t.sidebar))
-        .into()
+    container(
+        scrollable(groups)
+            .id(crate::keyboard_focus::SIDEBAR)
+            .height(Fill),
+    )
+    .width(layout.sidebar(app.sidebar_expanded))
+    .height(Fill)
+    .padding([8, if layout == Layout::Wide { 9 } else { 5 }])
+    .style(move |_| t.surface(t.sidebar))
+    .into()
 }
 
 fn content(app: &App, t: Tokens, layout: Layout) -> Element<'_, Ui> {
@@ -591,13 +605,9 @@ fn diagnostics(app: &App, t: Tokens) -> Element<'_, Ui> {
                     true,
                     t
                 ),
-                list_line(
-                    "Tab / Shift+Tab",
-                    "Move between configuration fields",
-                    t.text,
-                    false,
-                    t
-                ),
+                list_line("Tab / Shift+Tab", "Move focus", t.text, false, t),
+                list_line("Enter / Space", "Activate focused button", t.text, true, t),
+                list_line("Ctrl+F", "Find references", t.text, false, t),
             ],
             t
         ),
@@ -617,20 +627,21 @@ fn settings(app: &App, t: Tokens, layout: Layout) -> Element<'_, Ui> {
         Preference::ALL
             .into_iter()
             .fold(Row::new().spacing(6), |items, preference| {
-                items.push(
-                    button(
-                        text(preference.to_string())
-                            .size(theme::TEXT)
-                            .wrapping(iced::widget::text::Wrapping::None),
-                    )
-                    .height(theme::CONTROL)
-                    .padding([6, 8])
-                    .clip(true)
-                    .on_press(Ui::ChooseTheme(preference))
-                    .style(move |_, status| {
-                        t.button(status, preference == app.config.theme, false)
-                    }),
+                let selected = preference == app.config.theme;
+                let choice = button(
+                    text(preference.to_string())
+                        .size(theme::TEXT)
+                        .wrapping(iced::widget::text::Wrapping::None),
                 )
+                .height(theme::CONTROL)
+                .padding([6, 8])
+                .clip(true)
+                .style(move |_, status| t.button(status, selected, false));
+                items.push(focus_button::wrap(
+                    choice,
+                    Some(Ui::ChooseTheme(preference)),
+                    if selected { t.selected_text } else { t.accent },
+                ))
             })
             .wrap()
             .into()

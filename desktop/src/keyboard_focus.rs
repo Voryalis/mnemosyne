@@ -8,6 +8,8 @@ use iced::{
 };
 
 pub const WORKSPACE: &str = "workspace";
+pub const SIDEBAR: &str = "sidebar";
+pub const SEARCH_FIELD: &str = "research-search";
 
 pub fn reset_scroll<T>() -> Task<T> {
     operation::snap_to(WORKSPACE, RelativeOffset::START)
@@ -19,9 +21,9 @@ pub fn move_focus<T: Send + 'static>(forward: bool) -> Task<T> {
     } else {
         operation::focus_previous()
     };
-    focus.chain(operate(FocusedBounds::default()).then(|y| {
+    focus.chain(operate(FocusedBounds::default()).then(|(id, y)| {
         operation::scroll_to(
-            WORKSPACE,
+            id,
             AbsoluteOffset {
                 x: None,
                 y: Some(y),
@@ -32,13 +34,26 @@ pub fn move_focus<T: Send + 'static>(forward: bool) -> Task<T> {
 
 #[derive(Default)]
 struct FocusedBounds {
-    viewport: Option<(Rectangle, f32)>,
-    focused: Option<Rectangle>,
+    pending: Option<Viewport>,
+    viewport: Option<Viewport>,
+    offset: Option<(Id, f32)>,
 }
 
-impl Operation<f32> for FocusedBounds {
-    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<f32>)) {
-        operate(self);
+struct Viewport {
+    id: Id,
+    bounds: Rectangle,
+    translation: f32,
+}
+
+impl Operation<(Id, f32)> for FocusedBounds {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<(Id, f32)>)) {
+        if let Some(viewport) = self.pending.take() {
+            let previous = self.viewport.replace(viewport);
+            operate(self);
+            self.viewport = previous;
+        } else {
+            operate(self);
+        }
     }
 
     fn scrollable(
@@ -49,22 +64,24 @@ impl Operation<f32> for FocusedBounds {
         translation: Vector,
         _state: &mut dyn Scrollable,
     ) {
-        if id.is_some_and(|id| id == &Id::new(WORKSPACE)) {
-            self.viewport = Some((bounds, translation.y));
-        }
+        self.pending = id.cloned().map(|id| Viewport {
+            id,
+            bounds,
+            translation: translation.y,
+        });
     }
 
     fn focusable(&mut self, _id: Option<&Id>, bounds: Rectangle, state: &mut dyn Focusable) {
-        if state.is_focused() {
-            self.focused = Some(bounds);
+        if state.is_focused()
+            && let Some(viewport) = &self.viewport
+        {
+            self.offset = reveal_offset(viewport.bounds, viewport.translation, bounds)
+                .map(|y| (viewport.id.clone(), y));
         }
     }
 
-    fn finish(&self) -> Outcome<f32> {
-        let (Some((viewport, offset)), Some(focused)) = (self.viewport, self.focused) else {
-            return Outcome::None;
-        };
-        reveal_offset(viewport, offset, focused).map_or(Outcome::None, Outcome::Some)
+    fn finish(&self) -> Outcome<(Id, f32)> {
+        self.offset.clone().map_or(Outcome::None, Outcome::Some)
     }
 }
 

@@ -152,6 +152,18 @@ def exercise(binary):
                     raise AssertionError("Saving backend settings reverted the other window's theme")
                 print("Independent windows preserved each other's settings.")
 
+                xdotool("windowsize", peer_target, "520", "400")
+                focus_window(peer_target)
+                key("alt+s")
+                previous_inode = settings.stat().st_ino
+                key("shift+Tab")
+                key("space")
+                until(
+                    lambda: settings.stat().st_ino != previous_inode,
+                    "the keyboard-activated Save button",
+                )
+                print("Reverse Tab reached Save settings at the minimum window size.")
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
