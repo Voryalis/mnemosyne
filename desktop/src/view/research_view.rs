@@ -1,0 +1,520 @@
+use crate::{
+    Activity, App, Page, Ui,
+    research::{ChildKind, Query, Reply, valid_item_key},
+    theme::{self, Tokens},
+};
+use iced::{
+    Alignment, Element, Fill,
+    widget::{Column, Row, column, container, pick_list, row, text, text_input},
+};
+
+use super::{action, heading, panel, picker_style};
+
+pub(super) fn workspace(app: &App, t: Tokens) -> Element<'_, Ui> {
+    let ready = app.client.is_some() && app.activity.is_none();
+    let enabled = ready && app.library_choice.is_some();
+    let aliases: Vec<_> = app
+        .libraries
+        .iter()
+        .filter(|library| library.read)
+        .map(|library| library.alias.clone())
+        .collect();
+    let mut content = Column::new().spacing(10);
+    if aliases.is_empty() {
+        content = content.push(
+            text("Start the backend and check Zotero to load readable libraries.")
+                .size(theme::TEXT)
+                .color(t.secondary),
+        );
+    } else {
+        let mut library_picker = Column::new().spacing(10).push(
+            pick_list(aliases, app.library_choice.clone(), Ui::SelectLibrary)
+                .placeholder("Choose a readable library")
+                .text_size(theme::TEXT)
+                .padding([6, 8])
+                .style(move |_, status| picker_style(t, status)),
+        );
+        if let Some(selected) = app
+            .libraries
+            .iter()
+            .find(|entry| Some(&entry.alias) == app.library_choice.as_ref() && entry.read)
+        {
+            library_picker = library_picker.push(
+                text(&selected.name)
+                    .size(theme::SMALL)
+                    .color(t.secondary)
+                    .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+            );
+        }
+        content = content.push(library_picker);
+        content = match app.page {
+            Page::Research => content
+                .push(
+                    text_input("Search titles, creators or years", &app.search_input)
+                        .id(crate::keyboard_focus::SEARCH_FIELD)
+                        .width(Fill)
+                        .size(theme::TEXT)
+                        .padding([6, 8])
+                        .style(move |_, status| t.input(status))
+                        .on_input_maybe(ready.then_some(Ui::EditSearch))
+                        .on_submit(Ui::Search),
+                )
+                .push(action(
+                    "Search",
+                    t,
+                    (enabled && !app.search_input.trim().is_empty()).then_some(Ui::Search),
+                )),
+            Page::Duplicates => content.push(action(
+                "Scan first 100 references",
+                t,
+                enabled.then_some(Ui::Read(Query::Duplicates)),
+            )),
+            _ => content.push(
+                row![
+                    action(
+                        "Collections",
+                        t,
+                        enabled.then_some(Ui::Read(Query::Collections { start: 0 }))
+                    ),
+                    action(
+                        "All references",
+                        t,
+                        enabled.then_some(Ui::Read(Query::References {
+                            collection: None,
+                            start: 0
+                        }))
+                    ),
+                ]
+                .spacing(8)
+                .wrap(),
+            ),
+        };
+    }
+    if app.activity == Some(Activity::Reading) {
+        content = content.push(
+            row![
+                text("Waiting for Zotero…")
+                    .size(theme::TEXT)
+                    .color(t.secondary),
+                action(
+                    "Cancel and stop session",
+                    t,
+                    app.cancel.is_some().then_some(Ui::StartStop)
+                ),
+            ]
+            .spacing(8)
+            .wrap(),
+        );
+    }
+    if let Some((screen, problem)) = app.read_problem
+        && app.page == screen
+    {
+        content = content.push(text(problem.description()).size(theme::TEXT).color(t.error));
+    }
+    let controls = panel("Read-only Zotero", container(content).padding(11), t);
+    let mut workspace = column![controls].spacing(12);
+    if let Some(result) = &app.read_result
+        && result.screen == app.page
+    {
+        workspace = workspace.push(research_result(app, result, t, enabled));
+    }
+    workspace.into()
+}
+
+fn research_result<'a>(
+    app: &'a App,
+    result: &'a crate::ReadResult,
+    t: Tokens,
+    enabled: bool,
+) -> Element<'a, Ui> {
+    let query = &result.query;
+    let reply = &result.reply;
+    let mut rows = Column::new().spacing(2);
+    let (title, empty) = match reply {
+        Reply::Collections(page) => {
+            for (index, item) in page.items.iter().enumerate() {
+                let mut names = vec![item.data.name.as_str()];
+                let mut parent = item.data.parent_collection.as_str();
+                for _ in 0..page.items.len() {
+                    let Some(key) = parent else { break };
+                    let Some(ancestor) = page.items.iter().find(|candidate| candidate.key == key)
+                    else {
+                        names.push(key);
+                        break;
+                    };
+                    if ancestor.key == item.key {
+                        break;
+                    }
+                    names.push(&ancestor.data.name);
+                    parent = ancestor.data.parent_collection.as_str();
+                }
+                names.reverse();
+                rows = rows.push(result_row(
+                    names.join(" / "),
+                    String::new(),
+                    action(
+                        "Browse references",
+                        t,
+                        enabled.then(|| {
+                            Ui::Read(Query::References {
+                                collection: Some(item.key.clone()),
+                                start: 0,
+                            })
+                        }),
+                    ),
+                    index,
+                    t,
+                ));
+            }
+            (
+                "Collections",
+                page.items
+                    .is_empty()
+                    .then_some("No collections on this page."),
+            )
+        }
+        Reply::References(page) => {
+            for (index, item) in page.items.iter().enumerate() {
+                let summary = [item.data.authors(), item.data.date.clone()]
+                    .into_iter()
+                    .filter(|value| !value.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" · ");
+                rows = rows.push(result_row(
+                    item.data.title.clone(),
+                    summary,
+                    detail_action(&item.key, enabled, t),
+                    index,
+                    t,
+                ));
+            }
+            (
+                "References",
+                page.items
+                    .is_empty()
+                    .then_some("No references on this page."),
+            )
+        }
+        Reply::Search(page) => {
+            if let Query::Search { query, .. } = query {
+                rows = rows.push(
+                    container(
+                        text(format!("Results for {query}"))
+                            .size(theme::TEXT)
+                            .color(t.secondary)
+                            .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+                    )
+                    .padding(8),
+                );
+            }
+            for (index, item) in page.results.iter().enumerate() {
+                if let Some(key) = app
+                    .library_choice
+                    .as_deref()
+                    .and_then(|library| item.key(library))
+                {
+                    rows = rows.push(result_row(
+                        item.title.clone(),
+                        key.to_owned(),
+                        detail_action(key, enabled, t),
+                        index,
+                        t,
+                    ));
+                }
+            }
+            if page.results.is_empty() {
+                rows = rows.push(
+                    container(text("No matching references on this page.").size(theme::TEXT))
+                        .padding(8),
+                );
+            }
+            ("Search results", None)
+        }
+        Reply::Detail(item) => {
+            let reference = &item.data;
+            rows = column![
+                heading(&reference.title, 16).wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+                text(reference.authors()).size(theme::TEXT),
+                text(&reference.date).size(theme::TEXT),
+                text(&reference.doi)
+                    .size(theme::TEXT)
+                    .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+                text(&reference.url)
+                    .size(theme::TEXT)
+                    .color(t.accent)
+                    .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+                row![
+                    action(
+                        "Attachments",
+                        t,
+                        enabled.then(|| Ui::Read(Query::Children {
+                            key: item.key.clone(),
+                            kind: ChildKind::Attachments,
+                            start: 0,
+                        }))
+                    ),
+                    action(
+                        "Notes",
+                        t,
+                        enabled.then(|| Ui::Read(Query::Children {
+                            key: item.key.clone(),
+                            kind: ChildKind::Notes,
+                            start: 0,
+                        }))
+                    ),
+                    action(
+                        "Copy citation",
+                        t,
+                        Some(Ui::CopyResearch(reference.citation()))
+                    ),
+                    action(
+                        "Copy source URL",
+                        t,
+                        url::Url::parse(&reference.url)
+                            .ok()
+                            .filter(|address| matches!(address.scheme(), "http" | "https")
+                                && address.username().is_empty()
+                                && address.password().is_none())
+                            .map(|_| Ui::CopyResearch(reference.url.clone()))
+                    ),
+                ]
+                .spacing(8)
+                .wrap(),
+            ]
+            .spacing(7)
+            .padding(11);
+            ("Reference details", None)
+        }
+        Reply::Children(kind, page) => {
+            for (index, item) in page.items.iter().enumerate() {
+                let title = if item.title.is_empty() {
+                    &item.key
+                } else {
+                    &item.title
+                };
+                let description = [&item.filename, &item.content_type]
+                    .into_iter()
+                    .filter(|value| !value.is_empty())
+                    .map(String::as_str)
+                    .collect::<Vec<_>>()
+                    .join(" · ");
+                if *kind == ChildKind::Notes {
+                    rows = rows.push(result_row(
+                        title.to_owned(),
+                        description,
+                        action(
+                            "Read note",
+                            t,
+                            (enabled && valid_item_key(&item.key)).then(|| {
+                                Ui::Read(Query::Note {
+                                    key: item.key.clone(),
+                                    offset: 0,
+                                })
+                            }),
+                        ),
+                        index,
+                        t,
+                    ));
+                    continue;
+                }
+                rows = rows.push(
+                    container(
+                        column![
+                            text(title)
+                                .size(theme::TEXT)
+                                .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+                            text(description)
+                                .size(theme::SMALL)
+                                .color(t.secondary)
+                                .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+                        ]
+                        .spacing(4),
+                    )
+                    .padding([7, 11])
+                    .width(Fill)
+                    .style(move |_| {
+                        t.surface(if index.is_multiple_of(2) {
+                            t.panel
+                        } else {
+                            t.alternate
+                        })
+                    }),
+                );
+            }
+            let title = match kind {
+                ChildKind::Attachments => "Attachments",
+                ChildKind::Notes => "Notes",
+            };
+            (
+                title,
+                page.items.is_empty().then_some("No entries on this page."),
+            )
+        }
+        Reply::Note(chunk) => {
+            if !chunk.text.is_empty() {
+                rows = rows.push(
+                    container(
+                        column![
+                            text(&chunk.text)
+                                .size(theme::TEXT)
+                                .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+                            action("Copy text", t, Some(Ui::CopyResearch(chunk.text.clone()))),
+                        ]
+                        .spacing(8),
+                    )
+                    .padding(11),
+                );
+            }
+            if chunk.truncated {
+                rows = rows.push(
+                    container(
+                        text("The backend reached its maximum readable offset.")
+                            .size(theme::SMALL)
+                            .color(t.secondary),
+                    )
+                    .padding(8),
+                );
+            }
+            (
+                "Note text",
+                chunk.text.is_empty().then_some("This note has no text."),
+            )
+        }
+        Reply::Duplicates(scan) => {
+            rows = rows.push(
+                container(
+                    text(format!("Scanned {} references", scan.scanned))
+                        .size(theme::TEXT)
+                        .color(t.secondary),
+                )
+                .padding(8),
+            );
+            for (index, group) in scan.matches.iter().enumerate() {
+                let detail = group.keys.iter().fold(Row::new().spacing(6), |keys, key| {
+                    keys.push(action(
+                        key,
+                        t,
+                        enabled.then(|| Ui::Read(Query::Detail { key: key.clone() })),
+                    ))
+                });
+                rows = rows.push(
+                    container(
+                        column![
+                            heading(&group.field, theme::TEXT),
+                            text(&group.value)
+                                .size(theme::TEXT)
+                                .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+                            detail.wrap(),
+                        ]
+                        .spacing(6),
+                    )
+                    .padding(8)
+                    .width(Fill)
+                    .style(move |_| {
+                        t.surface(if index.is_multiple_of(2) {
+                            t.panel
+                        } else {
+                            t.alternate
+                        })
+                    }),
+                );
+            }
+            if scan.matches.is_empty() {
+                rows = rows.push(
+                    container(
+                        text("No duplicate candidates in the scanned range.").size(theme::TEXT),
+                    )
+                    .padding(8),
+                );
+            }
+            ("Duplicate candidates", None)
+        }
+    };
+    if let Some(empty) = empty {
+        rows = rows.push(container(text(empty).size(theme::TEXT).color(t.secondary)).padding(8));
+    }
+    let previous = result.offsets.last().and_then(|&start| query.page(start));
+    let next = reply.next(query);
+    let show_navigation = previous.is_some() || next.is_some() || !app.read_back.is_empty();
+    let mut navigation = Row::new().spacing(8);
+    if !app.read_back.is_empty() {
+        navigation = navigation.push(action("Back", t, enabled.then_some(Ui::BackToResults)));
+    }
+    if previous.is_some() || next.is_some() {
+        let (previous_label, next_label) = if matches!(reply, Reply::Note(_)) {
+            ("Previous chunk", "Next chunk")
+        } else {
+            ("Previous page", "Next page")
+        };
+        navigation = navigation
+            .push(action(
+                previous_label,
+                t,
+                previous.filter(|_| enabled).map(Ui::Read),
+            ))
+            .push(action(
+                next_label,
+                t,
+                next.filter(|_| enabled).map(Ui::Read),
+            ));
+    }
+    if show_navigation {
+        rows = rows.push(container(navigation.wrap()).padding(8));
+    }
+    panel(title, rows, t)
+}
+
+fn detail_action(key: &str, enabled: bool, t: Tokens) -> Element<'static, Ui> {
+    action(
+        "Details",
+        t,
+        enabled.then(|| {
+            Ui::Read(Query::Detail {
+                key: key.to_owned(),
+            })
+        }),
+    )
+}
+
+fn result_row<'a>(
+    name: String,
+    detail: String,
+    button: Element<'a, Ui>,
+    index: usize,
+    t: Tokens,
+) -> Element<'a, Ui> {
+    let mut content = column![
+        text(if name.is_empty() {
+            "Untitled reference".into()
+        } else {
+            name
+        })
+        .size(theme::TEXT)
+        .width(Fill)
+        .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+    ]
+    .spacing(5);
+    if !detail.is_empty() {
+        content = content.push(
+            text(detail)
+                .size(theme::SMALL)
+                .color(t.secondary)
+                .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+        );
+    }
+    container(
+        row![content.width(Fill), button]
+            .spacing(8)
+            .align_y(Alignment::Center),
+    )
+    .width(Fill)
+    .padding([7, 11])
+    .style(move |_| {
+        t.surface(if index.is_multiple_of(2) {
+            t.panel
+        } else {
+            t.alternate
+        })
+    })
+    .into()
+}

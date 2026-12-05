@@ -1,0 +1,56 @@
+# Native desktop architecture
+
+The Cargo workspace contains one crate. Iced owns window events and widgets, `main.rs` coordinates messages and asynchronous tasks, `view.rs` renders the desktop, `theme.rs` and `icons.rs` supply shared styles and original vector graphics, `config.rs` handles settings, `layout.rs` defines logical width breakpoints, `environment.rs` owns bounded Linux discovery, `keyring.rs` scopes OS credential operations, `research.rs` models read-only requests and replies, and `backend.rs` owns process and protocol state. The Maven project and Python worker retain their existing entry points and deployment models.
+
+## Backend boundary
+
+```mermaid
+flowchart LR
+    Desktop["Rust / Iced desktop"] -->|"Private MCP stdio"| Java["Owned Java backend"]
+    Desktop -->|"Lookup"| Keyring["Linux Secret Service"]
+    Desktop --> Settings["Private desktop settings"]
+    Java -->|"Read-only discovery"| Zotero["Zotero API"]
+    External["Existing MCP deployments"] --> Zotero
+```
+
+The desktop starts a trusted local Java JAR with `java -jar … stdio` on explicit request. It owns both ends of the session and tracks its own child handle. A per-profile operating-system file lock prevents simultaneous desktop-owned sessions in the same profile. The desktop uses no network listener or HTTP service token. External MCP deployments and tunnels are independently managed. A separate stdio process has no local port conflict with them.
+
+Readiness requires a valid MCP initialize response with compatible protocol, backend identity, version and tool capability. Explicit connection checks call `refresh_libraries` and display its discovery status and returned permission flags. Use the separate discovery check to verify Zotero connectivity. The Java API groups authentication, proxy and upstream failures under one discovery outcome, which the UI reports with actionable checks. Manage tunnels externally.
+
+Tokio runs subprocess I/O away from the event thread. Startup and discovery have bounded waits, frames have a byte cap, and the UI allows one active operation. Canceling startup or a connection check closes the owned session. Startup retains the profile lock while cleaning up the child after cancellation, timeout, or a rejected handshake. Stop sends EOF, waits two seconds, then terminates the owned child if it remains. A three-second process check runs only while an owned session is ready. All process supervision uses the owned child handle.
+
+## Settings and credential boundary
+
+Settings live at `$XDG_CONFIG_HOME/mnemosyne-desktop/settings.json` or `$HOME/.config/mnemosyne-desktop/settings.json`. The app uses a private directory and a mode-0600 atomic replacement. Settings are limited in size and reject unknown fields, credential-bearing proxy URLs, invalid routes and relative configured JAR paths.
+
+Saving backend settings writes an explicit snapshot asynchronously. The next backend start uses that snapshot after a successful write. If the write fails, the previous settings remain active and the edit stays available in the draft. Theme changes apply immediately. Each write reads the current settings under a short-lived profile lock and updates only its own fields. This preserves a backend change or theme selection made in another open window. Invalid or inaccessible settings files are left in place.
+
+For JAR, route and proxy fields, a nonempty saved value takes precedence over the corresponding environment variable. JAR lookup then falls back to `target/mnemosyne.jar` under the working directory. An unset proxy uses direct HTTPS. The desktop prefers the key in `ZOTERO_API_KEY` and falls back to the Linux Secret Service entry. The credential travels in the Java child's environment. An unavailable key blocks automatic discovery. Explicit routes may still be used for public reads. The serialized settings and child arguments contain only non-secret configuration.
+
+The desktop starts its owned Java process with a clean environment. It passes only the selected Zotero key, library routes, application proxy, read-only access mode, and a short allowlist for executable lookup, locale, home, and temporary files. This excludes inherited write controls, maintenance paths, HTTP credentials, other application secrets, and JVM-injection options. The Java and Python deployments keep their own environment settings for access mode, scoped writes, maintenance state and HTTP transport. Future desktop forms for these settings must retain validation in both the UI and the backend. Local evidence staging and backups stay in the existing private backend state.
+
+Subprocess output is parsed into a narrow model. Raw Java stderr, raw MCP errors and user-supplied settings are excluded from desktop diagnostics. The application logs bounded diagnostic codes. Linux processes running with the same user identity may have access to that user's environment and files, so run trusted JARs and keep the profile and keyring private. No new machine-facing control protocol is exposed.
+
+## Environment discovery and onboarding
+
+The Environment setup screen starts a scan when first opened and keeps the result in memory. Rescan is explicit. Local path and process checks run on a blocking worker away from the GUI. The process check visits at most 4,096 entries with a 200 ms budget. Java and Python probes use registered, root-owned system executables, a clean subprocess environment, a two-second deadline and bounded output.
+
+- **Detected** means an expected path, process, application setting or service registration was found. An MCP or tunnel service file establishes registration only. Proxy hints show presence without exposing endpoints or credentials.
+- **Verified** means a system runtime reported a compatible version or Python reported the optional PySocks module. Zotero verification separately requires a successful managed connection and a readable grant.
+- **Unavailable** means the bounded check found no supported candidate or could not complete verification.
+- **Not configured** means the application uses its default behavior, such as direct HTTPS. **Externally managed** identifies a known MCP or tunnel registration outside desktop supervision.
+- **Unauthorized** reports a missing application credential when automatic discovery requires one, or a connection check without a readable library grant. The local scan reports Secret Service and launch-key hints without querying the keyring.
+
+The Linux probe checks registered Zotero launchers, standard data and profile registry locations, conventional bundled and configured backend paths, registered Java and Python, MCP systemd unit locations, Cloudflare configuration locations, proxy environment hints and available display variables. User launcher and service registrations respect the XDG data and configuration directories. Setup refreshes its cached results after backend approval and discards a scan that started against the previous settings. Iced supplies system appearance. Zotero data and profile checks use filesystem metadata only. The scan leaves credential stores, Zotero databases, profile contents and production service files unopened. It only invokes the two fixed runtime version probes.
+
+Environment setup lists a finite set of backend locations from the saved configuration, the launch environment, the checkout, the executable directory and conventional Linux package locations. Choosing a candidate copies its absolute path into the Settings draft. Saving it is a separate action. Automatic personal and group routes are also staged for review. Proxy hints remain informational, and users enter approved proxy endpoints in Settings.
+
+The masked credential field supports an explicit save or replace by button or Enter, and a confirmed removal. The desktop invokes the registered `/usr/bin/secret-tool` directly with fixed MNEMOSYNE attributes and a small session-environment allowlist. Store sends the key through stdin. Lookup, storage and removal have five-second deadlines, capped output and static failure messages. The desktop drops the input when leaving Setup or submitting it. A running Java session keeps the key it received at launch, so a replacement takes effect after restart. An inherited `ZOTERO_API_KEY` keeps precedence. OS-managed process dumps remain an operating-system concern.
+
+Overview guides a new profile to Environment setup or manual settings. A configured profile can start the backend, check Zotero, and then open Libraries directly from Overview. Setup exposes the same explicit start and connection-check actions. A successful check exposes readable libraries, and the user can open Libraries. Packaging and guided first-run distribution remain future work. External MCP and tunnel processes stay outside desktop supervision. Distribution will prefer bundled components before retiring Java and Python runtime discovery as the Rust migration completes.
+
+## Read-only research
+
+The desktop uses the owned MCP pipe for `list_collections`, `list_references`, `search`, `get_reference`, `list_attachments`, `list_notes` and `detect_duplicates`. Read operations require an explicitly selected library reported as readable by the connection check. Collection paths use parent keys available on the current page. Lists request 20 items at a time, and duplicate inspection scans the first 100 references. Page navigation remembers visited offsets, including pages shorter than the requested limit. Reference details include copyable citation text and validated HTTP(S) source URLs.
+
+Only one tool request owns the client at a time. Request IDs discard stale frames, and replies update the screen that requested them. Canceling or timing out closes the owned session because a read may have consumed a partial frame. Stop sends EOF, waits briefly and terminates that child if needed. An ordinary tool rejection uses a static diagnostic and keeps a healthy client available. Result data stays in memory and is cleared on session loss, rediscovery or library selection changes.

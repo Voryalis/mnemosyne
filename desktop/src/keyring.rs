@@ -1,0 +1,139 @@
+use std::{env, process::Stdio, time::Duration};
+
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    process::Command,
+    time::timeout,
+};
+
+const ATTRIBUTES: [&str; 4] = ["application", "mnemosyne-desktop", "credential", "zotero"];
+pub const ZOTERO_KEYS: &str = "https://www.zotero.org/settings/keys";
+
+#[derive(Clone, Copy)]
+pub enum Change {
+    Store,
+    Remove,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Error {
+    Unavailable,
+    Failed,
+    TimedOut,
+}
+
+impl Error {
+    pub fn description(&self) -> &'static str {
+        match self {
+            Self::Unavailable => {
+                "Linux Secret Service is unavailable. Install libsecret and start a session keyring."
+            }
+            Self::Failed => {
+                "The keyring operation did not complete. Unlock Secret Service and check whether the application entry exists."
+            }
+            Self::TimedOut => "The keyring operation timed out. Unlock Secret Service and retry.",
+        }
+    }
+}
+
+pub fn valid_key(value: &str) -> bool {
+    (1..=256).contains(&value.len()) && value.bytes().all(|byte| byte.is_ascii_alphanumeric())
+}
+
+fn command(operation: &str) -> Command {
+    let mut cmd = Command::new("/usr/bin/secret-tool");
+    cmd.env_clear().arg(operation);
+    for variable in ["DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "HOME"] {
+        if let Some(value) = env::var_os(variable) {
+            cmd.env(variable, value);
+        }
+    }
+    if operation == "store" {
+        cmd.arg("--label=MNEMOSYNE Zotero key");
+    }
+    cmd.args(ATTRIBUTES);
+    cmd
+}
+
+async fn run(mut cmd: Command, secret: Option<String>) -> Result<String, Error> {
+    let mut child = cmd
+        .stdin(if secret.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|_| Error::Unavailable)?;
+    timeout(Duration::from_secs(5), async {
+        if let Some(secret) = secret {
+            let mut input = child.stdin.take().ok_or(Error::Failed)?;
+            input
+                .write_all(secret.as_bytes())
+                .await
+                .map_err(|_| Error::Failed)?;
+        }
+        let mut bytes = Vec::new();
+        child
+            .stdout
+            .take()
+            .ok_or(Error::Failed)?
+            .take(4097)
+            .read_to_end(&mut bytes)
+            .await
+            .map_err(|_| Error::Failed)?;
+        if bytes.len() > 4096 || !child.wait().await.map_err(|_| Error::Failed)?.success() {
+            return Err(Error::Failed);
+        }
+        String::from_utf8(bytes).map_err(|_| Error::Failed)
+    })
+    .await
+    .map_err(|_| Error::TimedOut)?
+}
+
+pub async fn change(action: Change, secret: String) -> Result<(), Error> {
+    match action {
+        Change::Store if valid_key(&secret) => {
+            run(command("store"), Some(secret)).await.map(|_| ())
+        }
+        Change::Remove => run(command("clear"), None).await.map(|_| ()),
+        Change::Store => Err(Error::Failed),
+    }
+}
+
+pub async fn lookup() -> Option<std::ffi::OsString> {
+    let output = run(command("lookup"), None).await.ok()?;
+    let key = output.trim_end_matches(['\r', '\n']);
+    valid_key(key).then(|| key.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn mocked_keyring_receives_key_on_stdin_and_redacts_failure() {
+        let mut accepted = Command::new("/bin/sh");
+        accepted.args(["-c", "test \"$(cat)\" = Fixture123 && test \"$#\" = 0"]);
+        assert!(run(accepted, Some("Fixture123".into())).await.is_ok());
+        let mut rejected = Command::new("/bin/sh");
+        rejected.args(["-c", "cat >&2; exit 1"]);
+        assert_eq!(
+            run(rejected, Some("Fixture123".into())).await,
+            Err(Error::Failed)
+        );
+        assert_eq!(
+            run(Command::new("/missing-fixture"), None).await,
+            Err(Error::Unavailable)
+        );
+    }
+
+    #[test]
+    fn validates_zotero_key_input() {
+        assert!(valid_key("Fixture123"));
+        assert!(!valid_key("Fixture\n123"));
+        assert!(!valid_key(&"a".repeat(257)));
+    }
+}
