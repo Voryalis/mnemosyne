@@ -30,7 +30,9 @@ Install `grim` and ImageMagick for timed captures. Use a disconnected test profi
 
 ```fish
 set -l mn_profile (mktemp -d)
-env XDG_CONFIG_HOME="$mn_profile" ./target/release/mnemosyne-desktop --display-backend wayland
+test -d "$mn_profile"
+and env -u ZOTERO_API_KEY -u ZOTERO_USER_ID -u ZOTERO_GROUP_IDS \
+    XDG_CONFIG_HOME="$mn_profile" ./target/release/mnemosyne-desktop --display-backend wayland
 ```
 
 Choose Aqua Graphite in Settings and open Overview. From another terminal, run the probe with a fresh output directory and follow its printed prompts. It captures the focused window before hover, while hovered, and after the pointer returns to the same location. Keep geometry and scale fixed for each run.
@@ -42,7 +44,9 @@ python3 -B desktop/tools/hover-probe.py /tmp/mnemosyne-hyprland-wayland --hyprla
 Close the native client. In the first terminal, launch the same profile through XWayland. Keep the theme, dimensions, and pointer sequence the same.
 
 ```fish
-env XDG_CONFIG_HOME="$mn_profile" ./target/release/mnemosyne-desktop --display-backend x11
+test -d "$mn_profile"
+and env -u ZOTERO_API_KEY -u ZOTERO_USER_ID -u ZOTERO_GROUP_IDS \
+    XDG_CONFIG_HOME="$mn_profile" ./target/release/mnemosyne-desktop --display-backend x11
 ```
 
 ```fish
