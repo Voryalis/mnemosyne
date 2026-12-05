@@ -3,6 +3,7 @@
 
 Target a disconnected fixture window or the outer X11 window of nested Weston.
 With --binary, launch the fixture on a private Xvfb display.
+With --hyprland, capture the focused fixture window during a timed manual comparison.
 """
 
 import argparse
@@ -125,6 +126,64 @@ def probe_binary(binary, out, scale, theme):
                 return probe(window, out, scale, env)
 
 
+def hyprland_window(backend):
+    window = json.loads(run("hyprctl", "-j", "activewindow"))
+    if window.get("title") != "MNEMOSYNE" or window.get("xwayland") is not (backend == "x11"):
+        raise RuntimeError(f"Focus the MNEMOSYNE fixture running on {backend}")
+    return (
+        window["address"], window["at"], window["size"],
+        window["monitor"], window["floating"],
+    )
+
+
+def probe_hyprland(out, backend, delay):
+    def wait(instruction):
+        print(f"{instruction} Capture in {delay} seconds.", flush=True)
+        time.sleep(delay)
+
+    def capture(frame, expected):
+        if hyprland_window(backend) != expected:
+            raise RuntimeError("The focused window or its geometry changed. Repeat the run.")
+        _, (x, y), (width, height), _, _ = expected
+        run("grim", "-g", f"{x},{y} {width}x{height}", str(frame))
+        if hyprland_window(backend) != expected:
+            raise RuntimeError("The focused window changed during capture. Repeat the run.")
+
+    with tempfile.TemporaryDirectory(prefix="mnemosyne-hyprland-") as directory:
+        scratch = pathlib.Path(directory)
+        before, hover, after = [scratch / f"{name}.png" for name in ("before", "hover", "after")]
+        wait("Focus the disconnected MNEMOSYNE fixture and park the pointer in empty space.")
+        window = hyprland_window(backend)
+        capture(before, window)
+        wait("Sweep the toolbar and sidebar, then leave the pointer on an enabled button.")
+        capture(hover, window)
+        wait("Return the pointer to its original parked position.")
+        capture(after, window)
+        metrics = {
+            "hover_changed_over_1pct": changed(before, hover, "1%"),
+            "hover_residual_over_1pct": changed(before, after, "1%"),
+        }
+        scale = next(
+            (monitor["scale"] for monitor in json.loads(run("hyprctl", "-j", "monitors"))
+             if monitor["id"] == window[3]),
+            None,
+        )
+        version = json.loads(run("hyprctl", "-j", "version"))
+        metadata = {
+            "backend": backend,
+            "version": version.get("version") or version.get("tag"),
+            "logical_size": window[2],
+            "floating": window[4],
+            "output_scale": scale,
+            **metrics,
+        }
+        out.mkdir(mode=0o700, parents=True)
+        for frame in (before, hover, after):
+            shutil.copyfile(frame, out / frame.name)
+        (out / "results.json").write_text(json.dumps(metadata, indent=2) + "\n")
+        return metrics
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("window", nargs="?", type=lambda value: int(value, 0))
@@ -132,22 +191,34 @@ if __name__ == "__main__":
     parser.add_argument("--scale", type=float, default=1.0)
     parser.add_argument("--binary", type=pathlib.Path)
     parser.add_argument("--theme", choices=("nivoryth", "aqua-graphite", "obsidian-graphite"))
+    parser.add_argument("--hyprland", choices=("wayland", "x11"))
+    parser.add_argument("--step-seconds", type=int, default=8)
     options = parser.parse_args()
-    if (options.binary is None) == (options.window is None):
-        parser.error("Provide either an existing window ID or --binary")
+    if sum(value is not None for value in (options.binary, options.window, options.hyprland)) != 1:
+        parser.error("Provide an existing window ID, --binary, or --hyprland")
     if options.theme is not None and options.binary is None:
         parser.error("--theme requires --binary")
     if not 0.5 <= options.scale <= 4.0:
         parser.error("Scale must be between 0.5 and 4")
-    if any(shutil.which(tool) is None for tool in ("xdotool", "import", "identify", "compare")):
-        parser.error("xdotool and ImageMagick are required")
+    required = ("hyprctl", "grim", "compare") if options.hyprland else (
+        "xdotool", "import", "identify", "compare",
+    )
+    if missing := [tool for tool in required if shutil.which(tool) is None]:
+        parser.error(f"Required commands are missing: {', '.join(missing)}")
     if options.binary is not None and shutil.which("Xvfb") is None:
         parser.error("--binary requires Xvfb")
     output = options.output.resolve()
-    output.mkdir(parents=True, exist_ok=True)
-    if options.binary is None:
+    if options.hyprland:
+        if output.exists():
+            parser.error("Use a new output directory for the Hyprland comparison")
+        if not 3 <= options.step_seconds <= 30:
+            parser.error("--step-seconds must be between 3 and 30")
+        metrics = probe_hyprland(output, options.hyprland, options.step_seconds)
+    elif options.binary is None:
+        output.mkdir(parents=True, exist_ok=True)
         metrics = probe(options.window, output, options.scale)
     else:
+        output.mkdir(parents=True, exist_ok=True)
         metrics = probe_binary(
             options.binary.resolve(strict=True), output, options.scale, options.theme or "nivoryth"
         )

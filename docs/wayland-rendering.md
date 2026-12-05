@@ -23,6 +23,36 @@ env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET ./target/release/mnemosyne-desktop
 
 To inspect the native submission path, repeat the hover sequence in a disconnected test profile with `env WAYLAND_DEBUG=1 ./target/release/mnemosyne-desktop --display-backend wayland 2>wayland.log`. Match the main `wl_surface` from `xdg_wm_base.get_xdg_surface` and look for its buffer attachments, `damage_buffer` and commits. Subsurface traces may include client-side decorations and the pointer. Capture the before-and-after pixels separately because the trace records protocol requests rather than image contents.
 
+
+### Capture the workstation comparison
+
+Install `grim` and ImageMagick for timed captures. Use a disconnected test profile and leave the backend stopped. In Fish, start the native client from the checkout.
+
+```fish
+set -l mn_profile (mktemp -d)
+env XDG_CONFIG_HOME="$mn_profile" ./target/release/mnemosyne-desktop --display-backend wayland
+```
+
+Choose Aqua Graphite in Settings and open Overview. From another terminal, run the probe with a fresh output directory and follow its printed prompts. It captures the focused window before hover, while hovered, and after the pointer returns to the same location. Keep geometry and scale fixed for each run.
+
+```fish
+python3 -B desktop/tools/hover-probe.py /tmp/mnemosyne-hyprland-wayland --hyprland wayland
+```
+
+Close the native client. In the first terminal, launch the same profile through XWayland. Keep the theme, dimensions, and pointer sequence the same.
+
+```fish
+env XDG_CONFIG_HOME="$mn_profile" ./target/release/mnemosyne-desktop --display-backend x11
+```
+
+```fish
+python3 -B desktop/tools/hover-probe.py /tmp/mnemosyne-hyprland-x11 --hyprland x11
+```
+
+Each output directory contains three PNGs and a `results.json` with the compositor version, logical size, output scale, window mode, and changed pixel counts at 1% tolerance. Review the images before sharing them. Repeat with fresh output directories for tiled and floating modes and for each affected scale. Use the protocol trace above if the Wayland capture shows corruption.
+
+A cloud attempt with signed Arch Hyprland 0.57.2 packages reached the nested Wayland registry under headless Sway. Hyprland exited at `CBackend::create() failed!` before creating a client session. The environment exposed no DRM device, and the headless parent offered no Linux dmabuf global. This attempt produced no Hyprland application frames.
+
 ## Findings
 
 - Iced 0.14, `iced_tiny_skia` 0.14.1 and Softbuffer 0.4.8 are the locked stack. Tiny Skia uses buffer age and previous layer lists to decide what to clear and redraw into the current buffer. Softbuffer's Wayland `present()` attaches the shared-memory buffer and marks the entire buffer damaged. Weston traces showed repeated full-size `damage_buffer` calls during the hover sequence. A full compositor damage request can therefore carry pixels that the client kept from an earlier redraw.
