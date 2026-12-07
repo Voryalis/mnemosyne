@@ -94,6 +94,22 @@ The sprint exercised all three themes at X11 1× and 1.25×, native Wayland unde
 
 The keyboard shortcut layer introduced a separate X11 scroll artifact at 1.25×. In a paired Aqua Graphite run at 640 × 720 logical pixels, the stack-based shortcut implementation left 732 pixels above the 1% threshold after scrolling Setup back to the top, with 718 in a single row below the toolbar. Routing shortcuts through a widget that delegates drawing directly reduced the count to 14, matching the original build before the shortcut layer. The hover and menu counts remained unchanged in this comparison. The X11 and nested Wayland settings tests verified that shortcuts still work while the path input has focus.
 
+## Fractional X11 scroll residue
+
+A separate Xvfb reproduction at 1.25× showed a thin strip near the bottom of Setup after scrolling back to the top. In Aqua Graphite the stock build and `f4bfbe3` each left 741 pixels above the 1% threshold. Of those, 727 came from row 863 and matched the scrolled frame exactly. The stock Aqua Graphite build at 1× left zero pixels above the threshold.
+
+Temporary builds of `iced_tiny_skia` 0.14.1 isolated the behavior while holding the desktop source, theme, scale and Xvfb fixture constant:
+
+| Renderer experiment | Aqua Graphite scroll pixels above 1% after return |
+| --- | ---: |
+| Stock incremental damage | 741 |
+| Expand each logical damage rectangle by one before grouping | 729 |
+| Use the full bounds of each changed layer | 1,531 |
+| Round the physical damage rectangle outward before clearing and drawing | 0 |
+| Redraw the full surface at every presentation | 0 |
+
+The outward-rounding experiment floors the scaled left and top edges and ceils the scaled right and bottom edges in `Renderer::draw`. It keeps the incremental region and leaves individual layer clipping in place. The first run still had 1,940 exactly different pixels after returning to the top, all within the 1% tolerance. Full redraw returned the same pixels exactly in that run. In a separate paired run across all three themes, the stock build left 741 scroll pixels above the 1% threshold in each theme and the outward-rounded build left zero in each. The outward-rounded build also returned to the hover baseline at that tolerance in a real tiled Sway capture at 1.25×, using synthetic Hyprland metadata to drive the probe. These experiments implicate fractional damage boundaries in the X11 fixture. The app still ships the stock renderer. The reported native Hyprland hover corruption requires its own capture.
+
 ## Fractional native Wayland comparison
 
 Sway 1.10.1 with wlroots 0.18.2 ran on an isolated headless output with Pixman. A 640 × 720 logical window produced 800 × 900 buffers at 1.25× and 960 × 1080 at 1.5×. The Wayland trace recorded preferred-scale values of 150 and 180, in units of 1/120, and full-size buffer damage submissions. The probe used a Wayland virtual pointer for toolbar and sidebar hover, theme dropdown interaction, and Setup scrolling. A screencopy capture came from the compositor.
