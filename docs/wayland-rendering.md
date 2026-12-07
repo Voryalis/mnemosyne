@@ -35,7 +35,7 @@ and env -u ZOTERO_API_KEY -u ZOTERO_USER_ID -u ZOTERO_GROUP_IDS \
     XDG_CONFIG_HOME="$mn_profile" ./target/release/mnemosyne-desktop --display-backend wayland
 ```
 
-Choose Aqua Graphite in Settings and open Overview. From another terminal, run the probe with a fresh output directory and follow its printed prompts. It captures the focused window before hover, while hovered, and after the pointer returns to the same location. Keep geometry and scale fixed for each run.
+Choose Aqua Graphite in Settings and open Overview. From another terminal, run the probe with a fresh output directory and follow its printed prompts. It captures the focused window before hover, while hovered, and after the pointer returns to the same location. Keep geometry and scale fixed for each run. The probe discards the run if either changes or the captured images have different pixel dimensions.
 
 ```fish
 python3 -B desktop/tools/hover-probe.py /tmp/mnemosyne-hyprland-wayland --hyprland wayland

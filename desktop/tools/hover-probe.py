@@ -130,9 +130,16 @@ def hyprland_window(backend):
     window = json.loads(run("hyprctl", "-j", "activewindow"))
     if window.get("title") != "MNEMOSYNE" or window.get("xwayland") is not (backend == "x11"):
         raise RuntimeError(f"Focus the MNEMOSYNE fixture running on {backend}")
+    scale = next(
+        (monitor["scale"] for monitor in json.loads(run("hyprctl", "-j", "monitors"))
+         if monitor["id"] == window["monitor"]),
+        None,
+    )
+    if scale is None:
+        raise RuntimeError("The focused window's output scale is unavailable.")
     return (
         window["address"], window["at"], window["size"],
-        window["monitor"], window["floating"],
+        window["monitor"], window["floating"], scale,
     )
 
 
@@ -143,11 +150,11 @@ def probe_hyprland(out, backend, delay):
 
     def capture(frame, expected):
         if hyprland_window(backend) != expected:
-            raise RuntimeError("The focused window or its geometry changed. Repeat the run.")
-        _, (x, y), (width, height), _, _ = expected
+            raise RuntimeError("The focused window, geometry, or output scale changed. Repeat the run.")
+        _, (x, y), (width, height), _, _, _ = expected
         run("grim", "-g", f"{x},{y} {width}x{height}", str(frame))
         if hyprland_window(backend) != expected:
-            raise RuntimeError("The focused window changed during capture. Repeat the run.")
+            raise RuntimeError("The window or output changed during capture. Repeat the run.")
 
     with tempfile.TemporaryDirectory(prefix="mnemosyne-hyprland-") as directory:
         scratch = pathlib.Path(directory)
@@ -159,22 +166,20 @@ def probe_hyprland(out, backend, delay):
         capture(hover, window)
         wait("Return the pointer to its original parked position.")
         capture(after, window)
+        sizes = {run("identify", "-format", "%wx%h", str(frame)) for frame in (before, hover, after)}
+        if len(sizes) != 1:
+            raise RuntimeError("The captured frames have different pixel dimensions. Repeat the run.")
         metrics = {
             "hover_changed_over_1pct": changed(before, hover, "1%"),
             "hover_residual_over_1pct": changed(before, after, "1%"),
         }
-        scale = next(
-            (monitor["scale"] for monitor in json.loads(run("hyprctl", "-j", "monitors"))
-             if monitor["id"] == window[3]),
-            None,
-        )
         version = json.loads(run("hyprctl", "-j", "version"))
         metadata = {
             "backend": backend,
             "version": version.get("version") or version.get("tag"),
             "logical_size": window[2],
             "floating": window[4],
-            "output_scale": scale,
+            "output_scale": window[5],
             **metrics,
         }
         out.mkdir(mode=0o700, parents=True)
@@ -200,7 +205,7 @@ if __name__ == "__main__":
         parser.error("--theme requires --binary")
     if not 0.5 <= options.scale <= 4.0:
         parser.error("Scale must be between 0.5 and 4")
-    required = ("hyprctl", "grim", "compare") if options.hyprland else (
+    required = ("hyprctl", "grim", "identify", "compare") if options.hyprland else (
         "xdotool", "import", "identify", "compare",
     )
     if missing := [tool for tool in required if shutil.which(tool) is None]:

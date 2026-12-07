@@ -28,6 +28,8 @@ class HyprlandCaptureTest(unittest.TestCase):
         }
         self.captures = []
         self.change_during_capture = False
+        self.scale = 1.25
+        self.frame_sizes = ["800x900"] * 3
         for stub in (
             patch.object(probe, "run", side_effect=self.run_command),
             patch.object(probe.time, "sleep"),
@@ -44,9 +46,11 @@ class HyprlandCaptureTest(unittest.TestCase):
             if self.change_during_capture:
                 self.window["address"] = "other window"
             return ""
+        if command[0] == "identify":
+            return self.frame_sizes.pop(0)
         return json.dumps({
             "activewindow": self.window,
-            "monitors": [{"id": 1, "scale": 1.25}],
+            "monitors": [{"id": 1, "scale": self.scale}],
             "version": {"version": "0.57.2"},
         }[command[-1]])
 
@@ -80,5 +84,25 @@ class HyprlandCaptureTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             output = Path(root) / "discard"
             with self.assertRaisesRegex(RuntimeError, "changed during capture"):
+                probe.probe_hyprland(output, "wayland", 3)
+            self.assertFalse(output.exists())
+
+    def test_rejects_output_scale_changes(self):
+        def change_scale(_delay):
+            if self.captures:
+                self.scale = 1.5
+
+        with tempfile.TemporaryDirectory() as root:
+            output = Path(root) / "discard"
+            with patch.object(probe.time, "sleep", side_effect=change_scale):
+                with self.assertRaisesRegex(RuntimeError, "output scale changed"):
+                    probe.probe_hyprland(output, "wayland", 3)
+            self.assertFalse(output.exists())
+
+    def test_rejects_different_frame_sizes(self):
+        self.frame_sizes[1] = "801x900"
+        with tempfile.TemporaryDirectory() as root:
+            output = Path(root) / "discard"
+            with self.assertRaisesRegex(RuntimeError, "different pixel dimensions"):
                 probe.probe_hyprland(output, "wayland", 3)
             self.assertFalse(output.exists())
