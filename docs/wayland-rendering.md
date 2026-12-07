@@ -53,7 +53,7 @@ and env -u ZOTERO_API_KEY -u ZOTERO_USER_ID -u ZOTERO_GROUP_IDS \
 python3 -B desktop/tools/hover-probe.py /tmp/mnemosyne-hyprland-x11 --hyprland x11
 ```
 
-Each output directory contains three PNGs and a `results.json` with the compositor version, logical size, output scale, window mode, and changed pixel counts at 1% tolerance. Review the images before sharing them. Repeat with fresh output directories for tiled and floating modes and for each affected scale. Use the protocol trace above if the Wayland capture shows corruption.
+Each output directory contains three PNGs and a `results.json` with the compositor version, logical size, captured pixel size, output scale, window mode, and changed pixel counts at 1% tolerance. Review the images before sharing them. Repeat with fresh output directories for tiled and floating modes and for each affected scale. Use the protocol trace above if the Wayland capture shows corruption.
 
 A cloud attempt with signed Arch Hyprland 0.57.2 packages reached the nested Wayland registry under headless Sway. Hyprland exited at `CBackend::create() failed!` before creating a client session. The environment exposed no DRM device, and the headless parent offered no Linux dmabuf global. This attempt produced no Hyprland application frames.
 

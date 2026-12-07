@@ -61,6 +61,7 @@ class HyprlandCaptureTest(unittest.TestCase):
             result = json.loads((output / "results.json").read_text())
             self.assertEqual(self.captures, ["20,40 640x720"] * 3)
             self.assertEqual(result["output_scale"], 1.25)
+            self.assertEqual(result["pixel_size"], [800, 900])
             self.assertEqual(result["hover_residual_over_1pct"], 0)
             self.assertNotIn("address", result)
             self.assertEqual(
@@ -106,3 +107,11 @@ class HyprlandCaptureTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "different pixel dimensions"):
                 probe.probe_hyprland(output, "wayland", 3)
             self.assertFalse(output.exists())
+
+    def test_reports_an_unchanged_hover_frame(self):
+        with tempfile.TemporaryDirectory() as root:
+            output = Path(root) / "discard"
+            with patch.object(probe, "changed", return_value=0):
+                metrics = probe.probe_hyprland(output, "wayland", 3)
+            self.assertEqual(metrics["hover_changed_over_1pct"], 0)
+            self.assertTrue((output / "hover.png").exists())

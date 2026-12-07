@@ -169,8 +169,11 @@ def probe_hyprland(out, backend, delay):
         sizes = {run("identify", "-format", "%wx%h", str(frame)) for frame in (before, hover, after)}
         if len(sizes) != 1:
             raise RuntimeError("The captured frames have different pixel dimensions. Repeat the run.")
+        hover_delta = changed(before, hover, "1%")
+        if hover_delta == 0:
+            print("No visible hover change was detected. Review the frames before drawing conclusions.")
         metrics = {
-            "hover_changed_over_1pct": changed(before, hover, "1%"),
+            "hover_changed_over_1pct": hover_delta,
             "hover_residual_over_1pct": changed(before, after, "1%"),
         }
         version = json.loads(run("hyprctl", "-j", "version"))
@@ -178,6 +181,7 @@ def probe_hyprland(out, backend, delay):
             "backend": backend,
             "version": version.get("version") or version.get("tag"),
             "logical_size": window[2],
+            "pixel_size": [int(dimension) for dimension in sizes.pop().split("x")],
             "floating": window[4],
             "output_scale": window[5],
             **metrics,
