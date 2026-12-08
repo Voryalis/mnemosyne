@@ -140,10 +140,18 @@ mod tests {
             "use the dedicated isolated CI fixture"
         );
         assert!(lookup().await.is_none());
-        assert!(change(Change::Store, "FixtureFirst123".into()).await.is_ok());
+        assert!(
+            change(Change::Store, "FixtureFirst123".into())
+                .await
+                .is_ok()
+        );
         let first = std::ffi::OsStr::new("FixtureFirst123");
         assert_eq!(lookup().await.as_deref(), Some(first));
-        assert!(change(Change::Store, "FixtureSecond456".into()).await.is_ok());
+        assert!(
+            change(Change::Store, "FixtureSecond456".into())
+                .await
+                .is_ok()
+        );
         let second = std::ffi::OsStr::new("FixtureSecond456");
         assert_eq!(lookup().await.as_deref(), Some(second));
         assert_eq!(change(Change::Remove, String::new()).await, Ok(()));
