@@ -39,3 +39,25 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends xvfb xdotool libxkbcommon-x11-0
           python3 -B desktop/tools/check-settings-approval-x11.py target/release/mnemosyne-desktop
+      - name: Verify isolated Secret Service credential roundtrip
+        shell: bash
+        run: |
+          sudo apt-get install -y --no-install-recommends dbus gnome-keyring libsecret-tools
+          export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+          export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
+          fixture="$(mktemp -d)"
+          trap 'rm -rf "$fixture"' EXIT
+          export HOME="$fixture/home"
+          export XDG_DATA_HOME="$HOME/.local/share"
+          export XDG_CONFIG_HOME="$HOME/.config"
+          export XDG_CACHE_HOME="$HOME/.cache"
+          export XDG_RUNTIME_DIR="$fixture/runtime"
+          mkdir -p "$HOME" "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_RUNTIME_DIR"
+          chmod 700 "$XDG_RUNTIME_DIR"
+          unset ZOTERO_API_KEY ZOTERO_USER_ID ZOTERO_GROUP_IDS DBUS_SESSION_BUS_ADDRESS GNOME_KEYRING_CONTROL
+          dbus-run-session -- bash -euc '
+            printf %s FixturePassword123 | timeout 15s gnome-keyring-daemon --unlock
+            timeout 15s gnome-keyring-daemon --start --components=secrets
+            export MNEMOSYNE_ISOLATED_KEYRING_TEST=1
+            cargo +stable test --workspace --locked keyring::tests::isolated_secret_service_roundtrip -- --ignored --exact --nocapture
+          '
