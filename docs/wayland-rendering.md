@@ -136,3 +136,7 @@ To launch again without rebuilding:
 ```
 
 The standard Cargo build remains the incremental-rendering control. Compare the same native Hyprland viewport, theme sequence, hover and scroll captures, and settled CPU/RSS for both executables before deciding whether to adopt a renderer patch in the normal distribution. Do not treat this workaround as proof of the specific underlying buffer-age or damage calculation defect.
+
+### Release build integration
+
+The supported desktop release command is `python3 -B desktop/tools/build-full-redraw.py --release --test`. It builds the patched renderer into `target/release/mnemosyne-desktop` and optionally runs patched workspace tests. Hosted desktop CI uses this entrypoint and runs the existing Xvfb settings smoke test against its output. The original diagnostic target remains available without `--release`. Plain Cargo still resolves the stock renderer; use `--target-dir target/stock` when building a comparison executable. This avoids overwriting the corrected release binary. The original dependency sources and committed lockfile remain untouched. Native Hyprland functional acceptance and release CI results must be checked before merging.
