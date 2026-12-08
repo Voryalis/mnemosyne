@@ -115,3 +115,24 @@ The outward-rounding experiment floors the scaled left and top edges and ceils t
 Sway 1.10.1 with wlroots 0.18.2 ran on an isolated headless output with Pixman. A 640 × 720 logical window produced 800 × 900 buffers at 1.25× and 960 × 1080 at 1.5×. The Wayland trace recorded preferred-scale values of 150 and 180, in units of 1/120, and full-size buffer damage submissions. The probe used a Wayland virtual pointer for toolbar and sidebar hover, theme dropdown interaction, and Setup scrolling. A screencopy capture came from the compositor.
 
 Nivoryth, Aqua Graphite and Obsidian Graphite all showed distinct hover, open-menu and scrolled frames. Every parked frame after hover, menu close, or scrolling back to the top returned to its baseline at a 1% pixel tolerance across both scales. Sway headless exercises native fractional buffer negotiation and software composition. The Hyprland compositor path on the affected workstation remains an open verification item.
+
+
+## Hyprland full-redraw workaround (8 December 2026)
+
+A workstation recording showed large stale background regions following theme changes and other interactions. The initial display was reported to render correctly. The operator subsequently reported "fixed" after trying the isolated full-redraw build; detailed capture, scale, and performance measurements are still pending.
+
+The diagnostic builder copies the exact locked Tiny Skia 0.14.1 registry source into a temporary workspace and substitutes zero for the compositor's buffer age. This selects the existing full-viewport redraw path on every presentation. It does not modify the registry cache, the original lockfile, the regular desktop executable, or the live MCP deployment. It verifies that dependency resolution changes only the renderer source and checksum. Python 3.11 or newer is required.
+
+From this branch, build and launch the workaround:
+
+```fish
+python3 -B desktop/tools/build-full-redraw.py --launch
+```
+
+To launch again without rebuilding:
+
+```fish
+./target/full-redraw/release/mnemosyne-desktop --display-backend wayland
+```
+
+The standard Cargo build remains the incremental-rendering control. Compare the same native Hyprland viewport, theme sequence, hover and scroll captures, and settled CPU/RSS for both executables before deciding whether to adopt a renderer patch in the normal distribution. Do not treat this workaround as proof of the specific underlying buffer-age or damage calculation defect.
