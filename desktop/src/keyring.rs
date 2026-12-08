@@ -130,6 +130,36 @@ mod tests {
         );
     }
 
+    // Only run inside a disposable D-Bus session and keyring.
+    #[tokio::test]
+    #[ignore = "requires an isolated Secret Service session"]
+    async fn isolated_secret_service_roundtrip() {
+        assert_eq!(
+            env::var("MNEMOSYNE_ISOLATED_KEYRING_TEST").as_deref(),
+            Ok("1"),
+            "use the dedicated isolated CI fixture"
+        );
+        assert!(lookup().await.is_none());
+        assert_eq!(
+            change(Change::Store, "FixtureFirst123".into()).await,
+            Ok(())
+        );
+        assert_eq!(
+            lookup().await.as_deref(),
+            Some(std::ffi::OsStr::new("FixtureFirst123"))
+        );
+        assert_eq!(
+            change(Change::Store, "FixtureSecond456".into()).await,
+            Ok(())
+        );
+        assert_eq!(
+            lookup().await.as_deref(),
+            Some(std::ffi::OsStr::new("FixtureSecond456"))
+        );
+        assert_eq!(change(Change::Remove, String::new()).await, Ok(()));
+        assert!(lookup().await.is_none());
+    }
+
     #[test]
     fn validates_zotero_key_input() {
         assert!(valid_key("Fixture123"));
