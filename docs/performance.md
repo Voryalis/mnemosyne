@@ -69,7 +69,7 @@ These are single paired measurements and include launcher and polling overhead. 
 Close existing desktop windows; leave the independently deployed MCP tunnel untouched. Build both executables from the same clean desktop checkout and run the paired probe in Hyprland:
 
 ```fish
-rustup run stable cargo build --workspace --release --locked --target-dir target
+rustup run stable cargo build --workspace --release --locked --target-dir target/stock
 and python3 -B desktop/tools/build-full-redraw.py
 and python3 -B desktop/tools/compare-renderers.py
 ```
