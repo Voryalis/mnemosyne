@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a disposable Tiny Skia full-redraw experiment from committed HEAD.
+"""Build the full-redraw Tiny Skia desktop from committed HEAD.
 
 Requires Python 3.11+, Git, rustup stable and the normal desktop dependencies.
 Never edits the checkout, original lockfile or Cargo registry sources.
@@ -13,7 +13,6 @@ import tempfile
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[2]
-TARGET = ROOT / "target" / "full-redraw"
 PACKAGE = "iced_tiny_skia"
 VERSION = "0.14.1"
 CARGO = ["rustup", "run", "stable", "cargo"]
@@ -67,12 +66,15 @@ def patch_renderer(crate):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--release", action="store_true", help="Build into the standard target/release directory instead of the diagnostic directory")
+    parser.add_argument("--test", action="store_true", help="Run workspace tests with the patched renderer")
     parser.add_argument("--launch", action="store_true", help="Launch the experimental Wayland desktop after a successful build")
     args = parser.parse_args()
+    target = ROOT / "target" if args.release else ROOT / "target" / "full-redraw"
     if run(["git", "status", "--porcelain", "--untracked-files=no"], ROOT, True).strip():
         raise RuntimeError("Commit or stash tracked changes before building")
     revision = run(["git", "rev-parse", "HEAD"], ROOT, True).strip()
-    print(f"Building isolated full-redraw experiment at {revision}", flush=True)
+    print(f"Building full-redraw desktop at {revision}", flush=True)
 
     with tempfile.TemporaryDirectory(prefix="mnemosyne-redraw-") as directory:
         temp = Path(directory)
@@ -106,13 +108,18 @@ def main():
 
         run(CARGO + [
             "build", "--workspace", "--release", "--offline", "--locked",
-            "--target-dir", str(TARGET), "--config", config,
+            "--target-dir", str(target), "--config", config,
         ], work)
+        if args.test:
+            run(CARGO + [
+                "test", "--workspace", "--offline", "--locked",
+                "--target-dir", str(target), "--config", config,
+            ], work)
 
-    binary = TARGET / "release" / "mnemosyne-desktop"
+    binary = target / "release" / "mnemosyne-desktop"
     if not binary.is_file():
-        raise RuntimeError("Expected experimental executable not found")
-    print(f"Experimental executable: {binary}")
+        raise RuntimeError("Expected full-redraw executable not found")
+    print(f"Full-redraw executable: {binary}")
     print("Run from the original checkout with --display-backend wayland.", flush=True)
     if args.launch:
         run([str(binary), "--display-backend", "wayland"], ROOT)
