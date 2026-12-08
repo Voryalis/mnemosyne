@@ -19,10 +19,10 @@ and git pull --ff-only origin feat/desktop-foundation
 and begin
     test -s target/mnemosyne.jar; or mvn verify
 end
-and python3 -B desktop/tools/build-full-redraw.py --launch
+and python3 -B desktop/tools/build-full-redraw.py --release --launch
 ```
 
-The recommended Hyprland build uses the isolated full-redraw Tiny Skia workaround (Python 3.11+). The stock renderer reproduced black/white background corruption on Hyprland 0.57.2 at scale 1; the full-redraw build did not reproduce it in the paired workstation benchmark. See [measurements](performance.md#workstation-results--8-december-2026). The builder selects stable Rust explicitly and retains the original registry sources and lockfile. Relaunch the corrected build using `./target/full-redraw/release/mnemosyne-desktop --display-backend wayland` from the checkout. The stock `cargo build --workspace --release --locked --target-dir target` remains available for comparisons; it does not include the workaround.
+The recommended Hyprland build uses the isolated full-redraw Tiny Skia workaround (Python 3.11+). The stock renderer reproduced black/white background corruption on Hyprland 0.57.2 at scale 1; the full-redraw build did not reproduce it in the paired workstation benchmark. See [measurements](performance.md#workstation-results--8-december-2026). The builder selects stable Rust explicitly and retains the original registry sources and lockfile. Relaunch the corrected build using `./target/release/mnemosyne-desktop --display-backend wayland` from the checkout. The release builder places the corrected executable in the standard release directory. For comparisons use `cargo build --workspace --release --locked --target-dir target/stock`; plain Cargo does not include the workaround and must not overwrite the release executable.
 
 Launch from the checkout to find the default Maven JAR. In **Environment setup**, review a candidate path and save it in Settings, or enter an approved absolute path directly. Prepare automatic personal and group routes from Setup or enter specific IDs. Configure an approved proxy in Settings where required.
 
@@ -41,7 +41,7 @@ python3 -B -m unittest discover -s tests
 rustup run stable cargo fmt --all -- --check
 rustup run stable cargo clippy --workspace --all-targets --locked -- -D warnings
 MNEMOSYNE_TEST_BACKEND_JAR="$PWD/target/mnemosyne.jar" rustup run stable cargo test --workspace --locked
-rustup run stable cargo build --workspace --release --locked
+python3 -B desktop/tools/build-full-redraw.py --release --test
 ```
 
 Use a virtual environment for Python. The optional Rust environment variable checks the built Java backend's MCP handshake, read-only tool metadata, and discovery failure handling in an isolated process environment. The check uses a synthetic library ID, an empty credential environment, and an unreachable loopback proxy. The remaining Rust fixtures use generated local files and shell processes.
@@ -72,7 +72,7 @@ A local desktop entry can launch a specific development checkout with its own wo
 [Desktop Entry]
 Type=Application
 Name=MNEMOSYNE Desktop
-Exec="/absolute/path/to/mnemosyne/target/full-redraw/release/mnemosyne-desktop" --display-backend wayland
+Exec="/absolute/path/to/mnemosyne/target/release/mnemosyne-desktop" --display-backend wayland
 Path=/absolute/path/to/mnemosyne
 Terminal=false
 Categories=Education;Science;
