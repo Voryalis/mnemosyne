@@ -7,15 +7,14 @@ sudo pacman -S --needed rustup jdk21-openjdk maven python fontconfig ttf-dejavu 
 rustup toolchain install stable --profile minimal --component rustfmt --component clippy
 ```
 
-Run the following in Fish from the repository checkout. Use the v0.1.1 development branch while PR #10 is under review.
+The v0.1.1 desktop preview is published. For a prebuilt Linux x86_64 archive see the [release page](https://github.com/Voryalis/mnemosyne/releases/tag/v0.1.1) and its included INSTALL.md. To build the exact released source, run the following in Fish from a clean development checkout; do not switch the separately deployed MCP checkout.
 
 ```fish
 set -gx JAVA_HOME /usr/lib/jvm/java-21-openjdk
 fish_add_path "$JAVA_HOME/bin"
 
 git fetch origin
-and git switch feat/desktop-foundation
-and git pull --ff-only origin feat/desktop-foundation
+and git switch --detach v0.1.1
 and begin
     test -s target/mnemosyne.jar; or mvn verify
 end
