@@ -1,0 +1,63 @@
+name: Native desktop verification
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main, 'feat/desktop-foundation']
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 -B -m unittest discover -s desktop/tools -p test_hover_probe.py
+      - run: rustup update stable --no-self-update
+      - run: rustup component add --toolchain stable clippy rustfmt
+      - run: cargo +stable fmt --all -- --check
+      - run: cargo +stable clippy --workspace --all-targets --locked -- -D warnings
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - run: mvn --batch-mode --no-transfer-progress -DskipTests package
+      - run: cargo +stable test --workspace --locked
+        env:
+          MNEMOSYNE_TEST_BACKEND_JAR: ${{ github.workspace }}/target/mnemosyne.jar
+      - name: Build and test corrected desktop release
+        run: python3 -B desktop/tools/build-full-redraw.py --release --test
+        env:
+          MNEMOSYNE_TEST_BACKEND_JAR: ${{ github.workspace }}/target/mnemosyne.jar
+      - name: Verify native settings with Xvfb
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb xdotool libxkbcommon-x11-0
+          python3 -B desktop/tools/check-settings-approval-x11.py target/release/mnemosyne-desktop
+      - name: Verify isolated Secret Service credential roundtrip
+        shell: bash
+        run: |
+          sudo apt-get install -y --no-install-recommends dbus gnome-keyring libsecret-tools
+          export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+          export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
+          fixture="$(mktemp -d)"
+          trap 'rm -rf "$fixture"' EXIT
+          export HOME="$fixture/home"
+          export XDG_DATA_HOME="$HOME/.local/share"
+          export XDG_CONFIG_HOME="$HOME/.config"
+          export XDG_CACHE_HOME="$HOME/.cache"
+          export XDG_RUNTIME_DIR="$fixture/runtime"
+          mkdir -p "$HOME" "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_RUNTIME_DIR"
+          chmod 700 "$XDG_RUNTIME_DIR"
+          unset ZOTERO_API_KEY ZOTERO_USER_ID ZOTERO_GROUP_IDS DBUS_SESSION_BUS_ADDRESS GNOME_KEYRING_CONTROL
+          dbus-run-session -- bash -euc '
+            printf %s FixturePassword123 | timeout 15s gnome-keyring-daemon --unlock
+            timeout 15s gnome-keyring-daemon --start --components=secrets
+            export MNEMOSYNE_ISOLATED_KEYRING_TEST=1
+            cargo +stable test --workspace --locked keyring::tests::isolated_secret_service_roundtrip -- --ignored --exact --nocapture
+          '
