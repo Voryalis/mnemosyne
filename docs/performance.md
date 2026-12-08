@@ -62,3 +62,16 @@ The optimized baseline (`ae152fb`) and follow-up (`7230684`) ran in fresh profil
 | Fractional Wayland idle CPU | 0.05% | 0.00% |
 
 These are single paired measurements and include launcher and polling overhead. A separate X11 sample settled at 17,040 KiB RSS for the desktop and 121,292 KiB RSS for its owned Java process. That sample used a synthetic route and an unreachable loopback proxy.
+
+
+## Full-redraw workstation comparison
+
+Close existing desktop windows; leave the independently deployed MCP tunnel untouched. Build both executables from the same clean desktop checkout and run the paired probe in Hyprland:
+
+```fish
+rustup run stable cargo build --workspace --release --locked --target-dir target
+and python3 -B desktop/tools/build-full-redraw.py
+and python3 -B desktop/tools/compare-renderers.py
+```
+
+The probe launches one native Wayland desktop at a time with an isolated configuration directory. Leave the backend stopped and do not change credentials. Select the same theme and window geometry for both runs; follow the idle and interactive sampling prompts. The result is saved to `target/renderer-comparison.json`. Keep the hover and theme-switch sequence comparable. CPU is expressed as a percentage of one logical CPU; RSS and PSS are in KiB. It records the operator's observation of corruption, not an automated pixel comparison. Repeat if geometry differs. This does not measure FPS, startup latency or attest the executable revisions. Use the existing rendering capture protocol for quantitative pixel verification.
