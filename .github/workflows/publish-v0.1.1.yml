@@ -1,0 +1,113 @@
+name: Publish v0.1.1 desktop preview
+on:
+  push:
+    branches: ['release/v0.1.1']
+    paths: ['.github/workflows/publish-v0.1.1.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: publish-v0.1.1
+  cancel-in-progress: false
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: '646bfeb17ba697621af7e907555b44a2e63036d6'
+          persist-credentials: false
+      - run: rustup update stable --no-self-update
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - run: mvn --batch-mode --no-transfer-progress clean verify
+      - name: Build tested full-redraw release
+        run: python3 -B desktop/tools/build-full-redraw.py --release --test
+        env:
+          MNEMOSYNE_TEST_BACKEND_JAR: ${{ github.workspace }}/target/mnemosyne.jar
+      - name: Package native Linux desktop
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "646bfeb17ba697621af7e907555b44a2e63036d6"
+          test "$(uname -m)" = x86_64
+          bundle=mnemosyne-0.1.1-linux-x86_64
+          mkdir -p "$bundle/target/release" "$bundle/docs"
+          install -m 755 target/release/mnemosyne-desktop "$bundle/target/release/mnemosyne-desktop"
+          install -m 644 target/mnemosyne.jar "$bundle/target/mnemosyne.jar"
+          cp LICENSE README.md "$bundle/"
+          cp -r scripts "$bundle/"
+          cp requirements-socks.txt "$bundle/"
+          cp docs/desktop-development.md docs/desktop-architecture.md docs/performance.md docs/wayland-rendering.md "$bundle/docs/"
+          cat > "$bundle/launch.sh" <<'EOF'
+          #!/bin/sh
+          set -eu
+          cd "$(dirname "$0")"
+          exec ./target/release/mnemosyne-desktop "$@"
+          EOF
+          chmod 755 "$bundle/launch.sh"
+          cat > "$bundle/INSTALL.md" <<'EOF'
+          # Mnemosyne desktop preview v0.1.1
+          Linux x86_64 only. Built on the GitHub-hosted Ubuntu runner; compatibility with older Linux distributions is not established.
+          Install Java 21 and native Wayland/X11, fontconfig, keyboard and Secret Service dependencies. On Arch/CachyOS:
+          
+              sudo pacman -S --needed jdk21-openjdk fontconfig ttf-dejavu wayland libxkbcommon libxkbcommon-x11 libx11 libxcb libxrandr libxi libxcursor libxinerama libsecret
+          
+          Run from the extracted directory:
+          
+              ./launch.sh --display-backend wayland
+          
+          Use --display-backend x11 if necessary. In Setup, review and approve the bundled target/mnemosyne.jar, configure library routes and save a read-scoped Zotero key using an unlocked Secret Service session. Existing desktop profiles may retain a previously approved JAR path. Do not overwrite or restart an independently deployed MCP server.
+          The bundled Java backend retains version 0.1.0. Python maintenance is optional and separate from the desktop read-only interface.
+          Source commit: 646bfeb17ba697621af7e907555b44a2e63036d6
+          EOF
+          tar -czf "$bundle.tar.gz" "$bundle"
+          sha256sum "$bundle.tar.gz" > "$bundle.tar.gz.sha256"
+      - name: Upload release bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: mnemosyne-v0.1.1-release
+          path: |
+            mnemosyne-0.1.1-linux-x86_64.tar.gz
+            mnemosyne-0.1.1-linux-x86_64.tar.gz.sha256
+          if-no-files-found: error
+  publish:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: mnemosyne-v0.1.1-release
+      - name: Publish verified release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha256sum -c mnemosyne-0.1.1-linux-x86_64.tar.gz.sha256
+          if gh api "repos/$GH_REPO/git/matching-refs/tags/v0.1.1" --jq '.[].ref' | grep -Fxq refs/tags/v0.1.1; then
+            echo "Tag v0.1.1 already exists; refusing to overwrite." >&2
+            exit 1
+          fi
+          cat > release-notes.md <<'EOF'
+          ## Native desktop foundation
+          - Rust/Iced Linux desktop preview with three themes and responsive layouts.
+          - Read-only Zotero discovery, collection browsing, reference search, details, notes and duplicate candidates.
+          - Reviewed backend configuration and isolated Secret Service credential management.
+          - Full-redraw Tiny Skia workaround validated on CachyOS/Hyprland 0.57.2; the supported release builder applies it automatically.
+          
+          ## Installation
+          Download the Linux x86_64 archive and checksum, verify with sha256sum -c, extract, and follow INSTALL.md. Java 21 and native Linux display dependencies are required. The Java backend remains v0.1.0. The archive is a desktop preview, not a system installer. Windows, macOS, older Linux compatibility and Linux ARM64 are not verified.
+          
+          ## Verification
+          [Desktop CI](https://github.com/Voryalis/mnemosyne/actions/runs/48086796486) and [Java/Python CI](https://github.com/Voryalis/mnemosyne/actions/runs/48086796502) passed on the main merge commit. Workstation testing reported no graphical artifacts with full redraw, and idle CPU/RAM met the existing targets. Interactive frame rate and cold startup remain unverified. UI usability redesign is a follow-up priority.
+          
+          Existing MCP deployments are unchanged.
+          EOF
+          gh release create v0.1.1 --target "646bfeb17ba697621af7e907555b44a2e63036d6" --title "Mnemosyne v0.1.1 — Desktop Foundation" --notes-file release-notes.md --prerelease mnemosyne-0.1.1-linux-x86_64.tar.gz mnemosyne-0.1.1-linux-x86_64.tar.gz.sha256
