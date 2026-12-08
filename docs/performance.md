@@ -75,3 +75,22 @@ and python3 -B desktop/tools/compare-renderers.py
 ```
 
 The probe launches one native Wayland desktop at a time with an isolated configuration directory. Leave the backend stopped and do not change credentials. Select the same theme and window geometry for both runs; follow the idle and interactive sampling prompts. The result is saved to `target/renderer-comparison.json`. Keep the hover and theme-switch sequence comparable. CPU is expressed as a percentage of one logical CPU; RSS and PSS are in KiB. It records the operator's observation of corruption, not an automated pixel comparison. Repeat if geometry differs. This does not measure FPS, startup latency or attest the executable revisions. Use the existing rendering capture protocol for quantitative pixel verification.
+
+
+### Workstation results — 8 December 2026
+
+Operator-supplied paired probe output at checkout `2b45cea920b5b02590d63e4f4dd3e83f227f4f3b`: CachyOS x86_64, Intel Core i5-1335U, Hyprland 0.57.2, native Wayland, tiled 936 × 1024 logical window on eDP-1 at scale 1. Geometry matched. Java was intended to remain stopped under the probe instructions.
+
+| Metric | Stock | Full redraw |
+| --- | ---: | ---: |
+| Idle sample duration (s) | 20.03 | 20.02 |
+| Idle CPU (% of one logical CPU) | 0.05 | 0.10 |
+| Idle RSS (KiB) | 25,696 | 25,044 |
+| Idle PSS (KiB) | 17,664 | 17,102 |
+| Interaction sample duration (s) | 20.03 | 20.02 |
+| Interactive CPU (% of one logical CPU) | 9.89 | 15.19 |
+| Interactive end RSS (KiB) | 25,772 | 25,488 |
+| Interactive end PSS (KiB) | 17,740 | 17,483 |
+| Operator observed artifacts | Yes | No |
+
+Both meet the idle CPU and memory targets in this sample. Full redraw increases measured interactive CPU by 5.30 percentage points (53.6% relative). Prefer the corrected full-redraw build for native Hyprland use. This single paired sample uses manual interactions; it does not establish FPS, cold startup, pixel-exact rendering, executable revision attestation, statistical reproducibility or performance on other compositors. The reproduction at 1× shows fractional scaling is not necessary for the reported corruption. Keep stock as a control until a narrower renderer fix is independently verified.
