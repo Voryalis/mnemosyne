@@ -87,3 +87,10 @@ Use the absolute path to the reviewed checkout. Keep secrets in Secret Service o
 - On a disposable desktop profile, review a proposed JAR path and automatic routes. Confirm each stays a draft until saved.
 - Test save, replace and removal with a synthetic credential in a separate test login or an isolated D-Bus Secret Service session. A temporary desktop configuration directory still uses the shared MNEMOSYNE keyring entry in the current login session. Restart the owned backend after credential changes.
 - Start the reviewed read-only backend, check connectivity, select a readable library, page through collections and references, and try a search, reference details and a duplicate scan. Cancel an outstanding read and verify only the desktop-owned session closes.
+
+
+## Workstation acceptance and UX follow-up — 8 December 2026
+
+The project owner reported that everything works in the corrected desktop release candidate, but finds the current interface uncomfortable to use. The owner considers the interface acceptable for the v0.1.1 foundation milestone, not a satisfactory long-term design. This is general operator acceptance feedback, not item-by-item evidence for every test in the checklist above.
+
+Prioritize a desktop UX review after v0.1.1, before expanding the interface substantially. Review navigation, information hierarchy, interaction flow, layout density and the number of steps required for routine research tasks as candidate areas of investigation; the owner has not yet identified specific design defects or approved a replacement design. Preserve working functionality and rendering correctness during redesign. Do not treat functional acceptance as design approval.
