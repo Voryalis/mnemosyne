@@ -19,11 +19,10 @@ and git pull --ff-only origin feat/desktop-foundation
 and begin
     test -s target/mnemosyne.jar; or mvn verify
 end
-and rustup run stable cargo build --workspace --release --locked --target-dir target
-and ./target/release/mnemosyne-desktop
+and python3 -B desktop/tools/build-full-redraw.py --launch
 ```
 
-`rustup run stable cargo` selects the stable toolchain explicitly, even when `cargo` on PATH is a standalone executable. The build uses `target` explicitly so the launch path matches the build output.
+The recommended Hyprland build uses the isolated full-redraw Tiny Skia workaround (Python 3.11+). The stock renderer reproduced black/white background corruption on Hyprland 0.57.2 at scale 1; the full-redraw build did not reproduce it in the paired workstation benchmark. See [measurements](performance.md#workstation-results--8-december-2026). The builder selects stable Rust explicitly and retains the original registry sources and lockfile. Relaunch the corrected build using `./target/full-redraw/release/mnemosyne-desktop --display-backend wayland` from the checkout. The stock `cargo build --workspace --release --locked --target-dir target` remains available for comparisons; it does not include the workaround.
 
 Launch from the checkout to find the default Maven JAR. In **Environment setup**, review a candidate path and save it in Settings, or enter an approved absolute path directly. Prepare automatic personal and group routes from Setup or enter specific IDs. Configure an approved proxy in Settings where required.
 
@@ -31,7 +30,7 @@ For private reads, start and unlock Linux Secret Service, such as GNOME Keyring 
 
 An inherited `ZOTERO_API_KEY` takes precedence. `MNEMOSYNE_BACKEND_JAR`, `ZOTERO_USER_ID`, `ZOTERO_GROUP_IDS` and `MNEMOSYNE_PROXY` remain supported as launch-time fallbacks.
 
-Wayland requires a running compositor and working native Wayland libraries. The desktop prefers Wayland and offers `--display-backend x11` as a per-launch XWayland workaround for hover corruption observed on Hyprland. See the [reproduction and rendering investigation](wayland-rendering.md). Linux portal theme notifications depend on the installed desktop portal and user session. Windows, macOS and Linux ARM64 remain unverified.
+Wayland requires a running compositor and working native Wayland libraries. The full-redraw build is preferred for the affected Hyprland configuration. The desktop also offers `--display-backend x11` as a per-launch XWayland workaround. See the [reproduction and rendering investigation](wayland-rendering.md). Linux portal theme notifications depend on the installed desktop portal and user session. Windows, macOS and Linux ARM64 remain unverified.
 
 ## Verification
 
@@ -73,13 +72,13 @@ A local desktop entry can launch a specific development checkout with its own wo
 [Desktop Entry]
 Type=Application
 Name=MNEMOSYNE Desktop
-Exec="/absolute/path/to/mnemosyne/target/release/mnemosyne-desktop" --display-backend auto
+Exec="/absolute/path/to/mnemosyne/target/full-redraw/release/mnemosyne-desktop" --display-backend wayland
 Path=/absolute/path/to/mnemosyne
 Terminal=false
 Categories=Education;Science;
 ```
 
-Use the absolute path to the reviewed checkout. Keep secrets in Secret Service or the private launch environment. The proposal uses the development build and its checkout JAR. A packaged installer remains future work.
+Use the absolute path to the reviewed checkout. Keep secrets in Secret Service or the private launch environment. The proposal uses the corrected Hyprland development build and its checkout JAR; build the executable with the full-redraw builder first. A packaged installer remains future work.
 
 ## Developer acceptance checklist
 
