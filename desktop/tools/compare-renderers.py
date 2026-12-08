@@ -119,7 +119,7 @@ def main():
     if args.seconds < 5:
         parser.error("--seconds must be at least 5")
     binaries = [
-        ("stock", ROOT / "target/release/mnemosyne-desktop"),
+        ("stock", ROOT / "target/stock/release/mnemosyne-desktop"),
         ("full-redraw", ROOT / "target/full-redraw/release/mnemosyne-desktop"),
     ]
     for _, binary in binaries:
