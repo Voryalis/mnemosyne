@@ -10,43 +10,56 @@ use iced::{
 
 use super::{action, heading, panel, picker_style};
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct LibraryOption {
+    alias: String,
+    name: String,
+}
+
+impl std::fmt::Display for LibraryOption {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.name.trim().is_empty() || self.name == self.alias {
+            f.write_str(&self.alias)
+        } else {
+            write!(f, "{} ({})", self.name, self.alias)
+        }
+    }
+}
+
 pub(super) fn workspace(app: &App, t: Tokens) -> Element<'_, Ui> {
     let ready = app.client.is_some() && app.activity.is_none();
     let enabled = ready && app.library_choice.is_some();
-    let aliases: Vec<_> = app
+    let libraries: Vec<_> = app
         .libraries
         .iter()
         .filter(|library| library.read)
-        .map(|library| library.alias.clone())
+        .map(|library| LibraryOption {
+            alias: library.alias.clone(),
+            name: library.name.clone(),
+        })
         .collect();
+    let selected = libraries
+        .iter()
+        .find(|library| Some(&library.alias) == app.library_choice.as_ref())
+        .cloned();
     let mut content = Column::new().spacing(10);
-    if aliases.is_empty() {
+    if libraries.is_empty() {
         content = content.push(
             text("Start the backend and check Zotero to load readable libraries.")
                 .size(theme::TEXT)
                 .color(t.secondary),
         );
     } else {
-        let mut library_picker = Column::new().spacing(10).push(
-            pick_list(aliases, app.library_choice.clone(), Ui::SelectLibrary)
-                .placeholder("Choose a readable library")
-                .text_size(theme::TEXT)
-                .padding([6, 8])
-                .style(move |_, status| picker_style(t, status)),
+        content = content.push(
+            pick_list(libraries, selected, |library: LibraryOption| {
+                Ui::SelectLibrary(library.alias)
+            })
+            .placeholder("Choose a readable library")
+            .width(Fill)
+            .text_size(theme::TEXT)
+            .padding([6, 8])
+            .style(move |_, status| picker_style(t, status)),
         );
-        if let Some(selected) = app
-            .libraries
-            .iter()
-            .find(|entry| Some(&entry.alias) == app.library_choice.as_ref() && entry.read)
-        {
-            library_picker = library_picker.push(
-                text(&selected.name)
-                    .size(theme::SMALL)
-                    .color(t.secondary)
-                    .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
-            );
-        }
-        content = content.push(library_picker);
         content = match app.page {
             Page::Research => content
                 .push(
@@ -436,30 +449,33 @@ fn research_result<'a>(
     let previous = result.offsets.last().and_then(|&start| query.page(start));
     let next = reply.next(query);
     let show_navigation = previous.is_some() || next.is_some() || !app.read_back.is_empty();
-    let mut navigation = Row::new().spacing(8);
-    if !app.read_back.is_empty() {
-        navigation = navigation.push(action("Back", t, enabled.then_some(Ui::BackToResults)));
-    }
-    if previous.is_some() || next.is_some() {
-        let (previous_label, next_label) = if matches!(reply, Reply::Note(_)) {
-            ("Previous chunk", "Next chunk")
-        } else {
-            ("Previous page", "Next page")
-        };
-        navigation = navigation
-            .push(action(
-                previous_label,
-                t,
-                previous.filter(|_| enabled).map(Ui::Read),
-            ))
-            .push(action(
-                next_label,
-                t,
-                next.filter(|_| enabled).map(Ui::Read),
-            ));
-    }
     if show_navigation {
-        rows = rows.push(container(navigation.wrap()).padding(8));
+        let navigation = || {
+            let mut controls = Row::new().spacing(8);
+            if !app.read_back.is_empty() {
+                controls = controls.push(action("Back", t, enabled.then_some(Ui::BackToResults)));
+            }
+            if previous.is_some() || next.is_some() {
+                let (previous_label, next_label) = if matches!(reply, Reply::Note(_)) {
+                    ("Previous chunk", "Next chunk")
+                } else {
+                    ("Previous page", "Next page")
+                };
+                controls = controls
+                    .push(action(
+                        previous_label,
+                        t,
+                        previous.clone().filter(|_| enabled).map(Ui::Read),
+                    ))
+                    .push(action(
+                        next_label,
+                        t,
+                        next.clone().filter(|_| enabled).map(Ui::Read),
+                    ));
+            }
+            container(controls.wrap()).padding(8)
+        };
+        rows = column![navigation(), rows, navigation()].spacing(2);
     }
     panel(title, rows, t)
 }
@@ -517,4 +533,35 @@ fn result_row<'a>(
         })
     })
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn library_labels_expose_names_and_distinguish_duplicate_names() {
+        let personal = LibraryOption {
+            alias: "personal".into(),
+            name: "Research".into(),
+        };
+        let group = LibraryOption {
+            alias: "group:42".into(),
+            name: "Research".into(),
+        };
+        assert_eq!(personal.to_string(), "Research (personal)");
+        assert_eq!(group.to_string(), "Research (group:42)");
+        assert_ne!(personal, group);
+    }
+
+    #[test]
+    fn library_labels_fall_back_to_alias() {
+        for name in ["", "  ", "personal"] {
+            let option = LibraryOption {
+                alias: "personal".into(),
+                name: name.into(),
+            };
+            assert_eq!(option.to_string(), "personal");
+        }
+    }
 }
