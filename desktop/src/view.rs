@@ -167,15 +167,18 @@ fn sidebar(app: &App, t: Tokens, layout: Layout) -> Element<'_, Ui> {
     for (label, pages) in sections {
         let mut group = Column::new().spacing(2);
         if !icons_only {
-            group = group.push(
-                container(heading(label, theme::SMALL).color(t.secondary)).padding([4, 8]),
-            );
+            group = group
+                .push(container(heading(label, theme::SMALL).color(t.secondary)).padding([4, 8]));
         }
         for &page in pages {
             let selected = app.page == page;
             let mut content = row![icon(
                 page.icon(),
-                if selected { t.selected_text } else { t.secondary },
+                if selected {
+                    t.selected_text
+                } else {
+                    t.secondary
+                },
                 theme::NAV_ICON
             )]
             .spacing(8)
