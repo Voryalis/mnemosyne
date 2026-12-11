@@ -42,7 +42,7 @@ pub(super) fn workspace(app: &App, t: Tokens) -> Element<'_, Ui> {
         .iter()
         .find(|library| Some(&library.alias) == app.library_choice.as_ref())
         .cloned();
-    let mut content = Column::new().spacing(10);
+    let mut content = Column::new().spacing(12);
     if libraries.is_empty() {
         content = content.push(
             text("Start the backend and check Zotero to load readable libraries.")
@@ -124,7 +124,7 @@ pub(super) fn workspace(app: &App, t: Tokens) -> Element<'_, Ui> {
     {
         content = content.push(text(problem.description()).size(theme::TEXT).color(t.error));
     }
-    let controls = panel("Read-only Zotero", container(content).padding(11), t);
+    let controls = panel("Read-only Zotero", container(content).padding(12), t);
     let mut workspace = column![controls].spacing(12);
     if let Some(result) = &app.read_result
         && result.screen == app.page
@@ -294,8 +294,8 @@ fn research_result<'a>(
                 .spacing(8)
                 .wrap(),
             ]
-            .spacing(7)
-            .padding(11);
+            .spacing(8)
+            .padding(12);
             ("Reference details", None)
         }
         Reply::Children(kind, page) => {
@@ -343,7 +343,7 @@ fn research_result<'a>(
                         ]
                         .spacing(4),
                     )
-                    .padding([7, 11])
+                    .padding([8, 12])
                     .width(Fill)
                     .style(move |_| {
                         t.surface(if index.is_multiple_of(2) {
@@ -375,7 +375,7 @@ fn research_result<'a>(
                         ]
                         .spacing(8),
                     )
-                    .padding(11),
+                    .padding(12),
                 );
             }
             if chunk.truncated {
@@ -403,7 +403,7 @@ fn research_result<'a>(
                 .padding(8),
             );
             for (index, group) in scan.matches.iter().enumerate() {
-                let detail = group.keys.iter().fold(Row::new().spacing(6), |keys, key| {
+                let detail = group.keys.iter().fold(Row::new().spacing(8), |keys, key| {
                     keys.push(action(
                         key,
                         t,
@@ -419,7 +419,7 @@ fn research_result<'a>(
                                 .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
                             detail.wrap(),
                         ]
-                        .spacing(6),
+                        .spacing(8),
                     )
                     .padding(8)
                     .width(Fill)
@@ -505,11 +505,11 @@ fn result_row<'a>(
         } else {
             name
         })
-        .size(theme::TEXT)
+        .size(14)
         .width(Fill)
         .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
     ]
-    .spacing(5);
+    .spacing(4);
     if !detail.is_empty() {
         content = content.push(
             text(detail)
@@ -524,7 +524,7 @@ fn result_row<'a>(
             .align_y(Alignment::Center),
     )
     .width(Fill)
-    .padding([7, 11])
+    .padding([8, 12])
     .style(move |_| {
         t.surface(if index.is_multiple_of(2) {
             t.panel

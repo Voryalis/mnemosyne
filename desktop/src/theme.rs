@@ -1,6 +1,6 @@
 use crate::config::Preference;
 use iced::{
-    Background, Border, Color, Gradient, Radians, Theme, gradient, theme,
+    Background, Border, Color, Theme, theme,
     widget::{button, container, text_input},
 };
 
@@ -10,8 +10,6 @@ pub struct Tokens {
     pub sidebar: Color,
     pub panel: Color,
     pub control: Color,
-    pub toolbar_top: Color,
-    pub toolbar_bottom: Color,
     pub border: Color,
     pub strong_border: Color,
     pub selected: Color,
@@ -40,8 +38,6 @@ const NIVORYTH: Tokens = Tokens {
     sidebar: rgb(0x131E2B),
     panel: rgb(0x192635),
     control: rgb(0x243449),
-    toolbar_top: rgb(0x2C3D51),
-    toolbar_bottom: rgb(0x192635),
     border: rgb(0x34475C),
     strong_border: rgb(0x687D93),
     selected: rgb(0x294763),
@@ -61,8 +57,6 @@ const AQUA: Tokens = Tokens {
     sidebar: rgb(0xD6D6D6),
     panel: rgb(0xFFFFFF),
     control: rgb(0xF8F8F8),
-    toolbar_top: rgb(0xE3E3E3),
-    toolbar_bottom: rgb(0xB8B8B8),
     border: rgb(0xAAAAAA),
     strong_border: rgb(0x656565),
     selected: rgb(0x35618B),
@@ -82,8 +76,6 @@ const OBSIDIAN: Tokens = Tokens {
     sidebar: rgb(0x151515),
     panel: rgb(0x111111),
     control: rgb(0x262626),
-    toolbar_top: rgb(0x303030),
-    toolbar_bottom: rgb(0x1B1B1B),
     border: rgb(0x424242),
     strong_border: rgb(0x8F8F8F),
     selected: rgb(0x384F6A),
@@ -103,6 +95,10 @@ pub const SMALL: u32 = 12;
 pub const TOOLBAR: u32 = 48;
 pub const STATUS: u32 = 29;
 pub const CONTROL: u32 = 29;
+pub const NAV_CONTROL: u32 = 32;
+pub const NAV_ICON: u32 = 16;
+pub const CONTROL_RADIUS: f32 = 6.0;
+pub const PANEL_RADIUS: f32 = 8.0;
 
 pub fn effective(preference: Preference, system: theme::Mode) -> Preference {
     match (preference, system) {
@@ -143,17 +139,12 @@ impl Tokens {
     }
 
     pub fn toolbar(self) -> container::Style {
-        let gradient = gradient::Linear::new(Radians(std::f32::consts::PI))
-            .add_stop(0.0, self.toolbar_top)
-            .add_stop(1.0, self.toolbar_bottom);
-        container::Style::default()
-            .background(Background::Gradient(Gradient::Linear(gradient)))
-            .color(self.text)
+        self.surface(self.sidebar)
     }
 
     pub fn control_border(self, focus: bool) -> Border {
         Border {
-            radius: 3.0.into(),
+            radius: CONTROL_RADIUS.into(),
             width: if focus { 2.0 } else { 1.0 },
             color: if focus {
                 self.accent
@@ -185,7 +176,7 @@ impl Tokens {
             text_color,
             border: if navigation {
                 Border {
-                    radius: 3.0.into(),
+                    radius: CONTROL_RADIUS.into(),
                     ..Border::default()
                 }
             } else {
@@ -239,12 +230,11 @@ mod tests {
                 (t.text, t.panel),
                 (t.text, t.sidebar),
                 (t.text, t.control),
-                (t.text, t.toolbar_top),
-                (t.text, t.toolbar_bottom),
                 (t.secondary, t.sidebar),
+                (t.secondary, t.control),
+                (t.accent, t.panel),
                 (t.secondary, t.alternate),
                 (t.muted, t.panel),
-                (t.secondary, t.control),
                 (t.text, t.input_selection),
                 (t.selected_text, t.selected),
                 (t.success, t.window),
@@ -259,6 +249,15 @@ mod tests {
             for background in [t.control, t.sidebar, t.alternate] {
                 assert!(contrast(t.accent, background) >= 3.0);
             }
+        }
+    }
+
+    #[test]
+    fn toolbar_uses_a_flat_surface_and_shared_text_color() {
+        for t in [AQUA, OBSIDIAN, NIVORYTH] {
+            let style = t.toolbar();
+            assert_eq!(style.background, Some(Background::Color(t.sidebar)));
+            assert_eq!(style.text_color, Some(t.text));
         }
     }
 

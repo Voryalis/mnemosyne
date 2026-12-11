@@ -23,7 +23,7 @@ pub fn view(app: &App) -> Element<'_, Ui> {
     let toolbar_settings: Element<'_, Ui> = if narrow {
         tooltip(
             focus_button::wrap(
-                button(icon(Icon::Settings, t.accent, 15))
+                button(icon(Icon::Settings, t.secondary, theme::NAV_ICON))
                     .padding([7, 8])
                     .style(move |_, state| t.button(state, false, false)),
                 Some(Ui::Navigate(Page::Settings)),
@@ -41,7 +41,7 @@ pub fn view(app: &App) -> Element<'_, Ui> {
     let toolbar = container(
         row![
             icon(Icon::Mark, t.accent, 22),
-            heading("MNEMOSYNE", 15),
+            heading("MNEMOSYNE", 16),
             iced::widget::Space::new().width(Fill),
             action(
                 if narrow {
@@ -56,11 +56,11 @@ pub fn view(app: &App) -> Element<'_, Ui> {
             toolbar_settings,
         ]
         .align_y(Alignment::Center)
-        .spacing(if narrow { 5 } else { 8 }),
+        .spacing(if narrow { 4 } else { 8 }),
     )
     .height(theme::TOOLBAR)
     .width(Fill)
-    .padding([0, if layout == Layout::Wide { 13 } else { 8 }])
+    .padding([0, if layout == Layout::Wide { 12 } else { 8 }])
     .align_y(Alignment::Center)
     .style(move |_| t.toolbar());
     let middle = row![
@@ -141,11 +141,11 @@ fn action_button(label: &str, t: Tokens) -> Button<'_, Ui> {
 fn sidebar(app: &App, t: Tokens, layout: Layout) -> Element<'_, Ui> {
     let icons_only = layout.narrow() && !app.sidebar_expanded;
     let sections = [
-        ("WORKSPACE", &Page::ALL[..3]),
-        ("MAINTENANCE", &Page::ALL[3..7]),
-        ("SYSTEM", &Page::ALL[7..]),
+        ("Workspace", &Page::ALL[..3]),
+        ("Maintenance", &Page::ALL[3..7]),
+        ("System", &Page::ALL[7..]),
     ];
-    let mut groups = Column::new().spacing(if icons_only { 8 } else { 13 });
+    let mut groups = Column::new().spacing(if icons_only { 8 } else { 16 });
     if layout.narrow() {
         let label = if icons_only {
             "Expand navigation · Alt+M"
@@ -167,17 +167,18 @@ fn sidebar(app: &App, t: Tokens, layout: Layout) -> Element<'_, Ui> {
     for (label, pages) in sections {
         let mut group = Column::new().spacing(2);
         if !icons_only {
-            group = group
-                .push(container(heading(label, theme::SMALL).color(t.secondary)).padding([3, 5]));
+            group = group.push(
+                container(heading(label, theme::SMALL).color(t.secondary)).padding([4, 8]),
+            );
         }
         for &page in pages {
             let selected = app.page == page;
             let mut content = row![icon(
                 page.icon(),
-                if selected { t.selected_text } else { t.accent },
-                15
+                if selected { t.selected_text } else { t.secondary },
+                theme::NAV_ICON
             )]
-            .spacing(7)
+            .spacing(8)
             .align_y(Alignment::Center);
             if !icons_only {
                 content = content.push(
@@ -188,8 +189,8 @@ fn sidebar(app: &App, t: Tokens, layout: Layout) -> Element<'_, Ui> {
             }
             let item = button(content)
                 .width(Fill)
-                .height(theme::CONTROL)
-                .padding([6, if icons_only { 10 } else { 5 }])
+                .height(theme::NAV_CONTROL)
+                .padding([4, 8])
                 .clip(true)
                 .style(move |_, status| t.button(status, selected, true));
             let item = focus_button::wrap(
@@ -218,7 +219,7 @@ fn sidebar(app: &App, t: Tokens, layout: Layout) -> Element<'_, Ui> {
     )
     .width(layout.sidebar(app.sidebar_expanded))
     .height(Fill)
-    .padding([8, if layout == Layout::Wide { 9 } else { 5 }])
+    .padding([8, if icons_only { 4 } else { 8 }])
     .style(move |_| t.surface(t.sidebar))
     .into()
 }
@@ -249,7 +250,7 @@ fn content(app: &App, t: Tokens, layout: Layout) -> Element<'_, Ui> {
         ),
     };
     scrollable(
-        column![heading(app.page.title(), 25), body]
+        column![heading(app.page.title(), 24), body]
             .spacing(16)
             .padding(layout.padding())
             .width(Fill),
@@ -276,7 +277,7 @@ fn panel<'a>(title: &'a str, body: impl Into<Element<'a, Ui>>, t: Tokens) -> Ele
         border: iced::Border {
             color: t.border,
             width: 1.0,
-            radius: 3.0.into(),
+            radius: theme::PANEL_RADIUS.into(),
         },
         ..t.surface(t.panel)
     })

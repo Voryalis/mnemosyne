@@ -23,16 +23,16 @@ impl Layout {
     pub fn sidebar(self, expanded: bool) -> u32 {
         match self {
             Self::Narrow if !expanded => 48,
-            Self::Narrow | Self::Medium => 174,
-            Self::Wide => 213,
+            Self::Narrow | Self::Medium => 176,
+            Self::Wide => 240,
         }
     }
 
     pub fn padding(self) -> u16 {
         match self {
             Self::Narrow => 10,
-            Self::Medium => 15,
-            Self::Wide => 22,
+            Self::Medium => 16,
+            Self::Wide => 24,
         }
     }
 }
@@ -58,6 +58,7 @@ mod tests {
             assert_eq!(layout, expected);
             assert!(width - layout.sidebar(false) - u32::from(layout.padding()) * 2 > 500);
         }
-        assert_eq!(Layout::Narrow.sidebar(true), 174);
+        assert_eq!(Layout::Narrow.sidebar(true), 176);
+        assert_eq!(Layout::Wide.sidebar(false), 240);
     }
 }
