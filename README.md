@@ -13,7 +13,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-303846)](LICENSE)
 [![Ko-fi](https://img.shields.io/badge/Support-Ko--fi-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/voryalis)
 
-[Desktop preview v0.1.1](#native-desktop-preview) · [Start here](#quick-start) · [Capabilities](#capabilities) · [Maintenance](#library-maintenance) · [Deployment](docs/deployment.md) · [Validation](#validation)
+[Desktop preview v0.1.2](#native-desktop-preview) · [Start here](#quick-start) · [Capabilities](#capabilities) · [Maintenance](#library-maintenance) · [Deployment](docs/deployment.md) · [Validation](#validation)
 
 </div>
 
@@ -292,23 +292,26 @@ Text extraction covers text-bearing PDF pages, DOCX body paragraphs and tables, 
 
 ## Native desktop preview
 
-The [v0.1.1 desktop preview](https://github.com/Voryalis/mnemosyne/releases/tag/v0.1.1) was published on 8 December 2026. It adds a Rust and Iced desktop foundation with Nivoryth, Aqua Graphite and Obsidian Graphite. It adapts to narrow tiled windows, offers read-only Linux environment discovery, and manages a private, read-only local MCP session with real connection and library discovery state. The preview includes graphical Secret Service key management, reviewed backend selection, and read-only collection browsing, reference search, bounded note reading and duplicate candidates. The released Java and Python backend continues to serve the full research and maintenance workflows.
+The [v0.1.2 Linux desktop preview](https://github.com/Voryalis/mnemosyne/releases/tag/v0.1.2) adds guided setup, automatic selection of a sole readable library and visible group IDs for libraries with matching names. Search results have page controls at both ends. **Back** returns from a reference to the results. [Compare the two versions](docs/desktop-ui-review.md).
+
+The desktop runs a local read-only Java session. Browse collections, search references, read notes and inspect duplicate candidates. Choose Nivoryth, Aqua Graphite or Obsidian Graphite. Existing MCP deployments and the Java v0.1.0 backend stay unchanged.
 
 ### Try the Linux desktop preview
 
-Download the Linux x86_64 archive and its SHA-256 checksum from the [release page](https://github.com/Voryalis/mnemosyne/releases/tag/v0.1.1). Java 21 and native Linux display dependencies are required. Verify and extract the archive in the directory containing both downloads:
+Download the Linux x86_64 archive and checksum from the [release page](https://github.com/Voryalis/mnemosyne/releases/tag/v0.1.2). The desktop requires glibc 2.39 or newer and native display libraries. The backend requires Java 21. Run these commands from the directory containing both files.
 
 ```sh
-sha256sum -c mnemosyne-0.1.1-linux-x86_64.tar.gz.sha256
-tar -xzf mnemosyne-0.1.1-linux-x86_64.tar.gz
-cd mnemosyne-0.1.1-linux-x86_64
+sha256sum -c mnemosyne-0.1.2-linux-x86_64.tar.gz.sha256 &&
+tar -xzf mnemosyne-0.1.2-linux-x86_64.tar.gz &&
+cd mnemosyne-0.1.2-linux-x86_64 &&
 ./launch.sh --display-backend wayland
 ```
 
-Follow the included `INSTALL.md` to approve the bundled backend and configure a read-scoped Zotero credential. The desktop is read-only. This preview is not a system installer; older Linux distributions, Windows, macOS and ARM64 are not verified. Existing MCP deployments do not need to be updated.
+For XWayland or X11 use `./launch.sh --display-backend x11`. Follow the included `INSTALL.md` to approve the bundled backend and configure a read-scoped Zotero key. Upgrading from v0.1.1 preserves saved paths. If you previously relied on the working directory alone, review the new JAR in Setup and save its path once.
 
-The supported build applies a Tiny Skia full-redraw workaround verified on CachyOS/Hyprland 0.57.2. The owner reported successful workstation functional testing. Idle memory and CPU met project targets; FPS and cold startup remain unverified. UI usability remains an open improvement area. Post-merge [desktop CI](https://github.com/Voryalis/mnemosyne/actions/runs/48086796486), [backend CI](https://github.com/Voryalis/mnemosyne/actions/runs/48086796502), and the [publication workflow](https://github.com/Voryalis/mnemosyne/actions/runs/48089388458) passed.
+The supported build uses full redraw on Tiny Skia. The [PR #11 test build](https://github.com/Voryalis/mnemosyne/pull/11) met the idle memory and CPU targets on Hyprland. Physical display FPS and fully cold startup remain unmeasured. Windows, macOS, Linux ARM64 and older Linux distributions remain unverified.
 
+- [Release notes and upgrades](docs/release-notes-v0.1.2.md)
 - [Build and launch on CachyOS](docs/desktop-development.md)
 - [Desktop architecture and credential handling](docs/desktop-architecture.md)
 - [Design system and three theme screenshots](docs/design-system.md)
