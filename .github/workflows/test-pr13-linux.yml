@@ -1,4 +1,4 @@
-name: Compare the downloaded PR 13 and v0.1.2 Linux desktops
+name: Check alternating Wayland launches with uncached executables
 on:
   push:
     branches: ['test/pr13-linux-cc9340f']
@@ -12,13 +12,13 @@ env:
 jobs:
   # Use the published artifact from the preview job at 8f4e88fa50daada34382c08339fc2203dcff84f6.
   # https://github.com/Voryalis/mnemosyne/actions/runs/49618611036/job/152807379077
-  compare:
+  startup:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        display: [x11, sway]
+        first: [BASELINE, PREVIEW]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -43,48 +43,40 @@ jobs:
           test "$(cat "$PREVIEW/SOURCE")" = "$SOURCE_REV"
           test "$(cat "$BASELINE/SOURCE")" = 2e33485dd633576a23a50b4b924afc7a97cd0b65
           cmp "$PREVIEW/target/mnemosyne.jar" "$BASELINE/target/mnemosyne.jar"
-      - name: Compare both executables on one display with fresh profiles
+      - name: Measure both desktops on twelve fresh native Wayland displays
         env:
-          MODE: ${{ matrix.display }}
+          FIRST: ${{ matrix.first }}
           PYTHONPATH: instruments/desktop/preview
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends xvfb xdotool sway fonts-dejavu-core libxkbcommon-x11-0
-          # Xvfb can take longer than five seconds on a fresh runner. This
-          # deadline only covers its display socket, before launch() starts.
-          fixture=instruments/desktop/tools/x11_fixture.py
-          grep -Fq 'if not selector.select(5):' "$fixture"
-          sed -i 's/if not selector.select(5):/if not selector.select(45):/' "$fixture"
-          grep -Fq 'if not selector.select(45):' "$fixture"
+          sudo apt-get install -y --no-install-recommends sway fonts-dejavu-core libxkbcommon-x11-0
           python3 -Bu - <<'PY'
-          import json, os, statistics, tempfile, time
           from pathlib import Path
-          from compare import BINARY, digest, display, isolated_environment, launch, sway_display
-          mode = os.environ["MODE"]
-          paths = {k:Path(os.environ[k]).resolve() / BINARY for k in ("BASELINE","PREVIEW")}
-          order = list(paths) if mode == "x11" else list(paths)[::-1]
-          records = {}
-          with tempfile.TemporaryDirectory() as t:
-              root = Path(t)
-              env = dict(isolated_environment(root), XDG_RUNTIME_DIR=t, WINIT_X11_SCALE_FACTOR="1")
-              server = display(env, width=1440, height=960) if mode == "x11" else sway_display(root, env)
-              start_display = time.monotonic()
-              with server as live:
-                  print("DISPLAY_READY",mode,round(time.monotonic()-start_display,3))
-                  for k in order:
-                      print("FIRST_MAP",mode,k,launch(paths[k],mode,live,root,False))
-                  for k in reversed(order):
-                      entry = launch(paths[k],mode,live,root,True)
-                      entry.update(sha256=digest(paths[k]),repeats_ms=[])
-                      records[k]=entry
-                  for i in range(5):
-                      for k in order if i%2 else order[::-1]:
-                          records[k]["repeats_ms"].append(launch(paths[k],mode,live,root,False))
-          for k,entry in records.items():
-              entry["warm_median_ms"] = statistics.median(entry["repeats_ms"])
-              print("PAIR",k,json.dumps(entry))
-              assert entry["size"]==[1060,702]
-              idle=entry["idle"]
-              assert idle["seconds"]>=20 and idle["rss_kib"]*1024 <= 80_000_000 and idle["cpu_pct"] <= 1
+          import json, os, statistics, tempfile
+          import display_test as test
+          hashes={"BASELINE":"89d92702241477f5fbaa1832f52f15c02cafecd520465c243a4c2f9a636cdfe2",
+                  "PREVIEW":"d6989ed2db33f887eb90186635b9e01b85873cc7535e4138ec22c3798d8e9dd9"}
+          order=list(hashes)
+          if os.environ["FIRST"]=="PREVIEW":
+              order.reverse()
+          results={k:[] for k in order}
+          for i in range(12):
+              with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp:
+                  root=Path(temp)
+                  with test.compositor(root,xwayland=False) as session:
+                      for slot,k in enumerate(order):
+                          test.PACKAGE=Path(os.environ[k]).resolve()
+                          test.EXPECTED=hashes[k]
+                          work=root / k
+                          path,resident,pages=test.uncached_copy(work)
+                          assert resident==0, (resident,pages)
+                          with test.window(path,work / "profile","wayland",session) as ms:
+                              record=dict(round=i+1,slot=slot+1,build=k,ms=ms,resident=resident,pages=pages)
+                              results[k].append(ms)
+                              print("START",json.dumps(record))
+              order.reverse()
+          for k,v in results.items():
+              assert len(v)==12
+              print("SAMPLE",json.dumps(dict(first=os.environ["FIRST"],build=k,values=v,median=statistics.median(v),over_1s=sum(n>1000 for n in v))))
           PY
