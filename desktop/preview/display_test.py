@@ -21,13 +21,13 @@ EXPECTED = "13962e980719cf2990f877a3c9df20e176735437712b6db114c4180d67e63a33"
 
 
 @contextmanager
-def compositor(root):
+def compositor(root, xwayland=True):
     config = root / "sway.conf"
     display_file = root / "xdisplay"
     config.write_text(
-        "xwayland force\ndefault_border none\noutput * mode 936x1024\n"
+        f"xwayland {'force' if xwayland else 'disable'}\ndefault_border none\noutput * mode 936x1024\n"
         "seat * hide_cursor 100\n"
-        f"exec printenv DISPLAY > {display_file}\n"
+        + (f"exec printenv DISPLAY > {display_file}\n" if xwayland else "")
     )
     env = dict(isolated_environment(root), XDG_RUNTIME_DIR=str(root),
                WLR_BACKENDS="headless", WLR_RENDERER="pixman",
@@ -39,6 +39,8 @@ def compositor(root):
                 raise RuntimeError("The isolated compositor stopped")
             wl = [f for f in root.glob("wayland-*") if f.is_socket()]
             ipc = [f for f in root.glob("sway-ipc*.sock") if f.is_socket()]
+            if wl and ipc and not xwayland:
+                return dict(env, WAYLAND_DISPLAY=wl[0].name, SWAYSOCK=str(ipc[0]))
             if wl and ipc and display_file.exists():
                 name = display_file.read_text().strip()
                 if name.startswith(":"):
@@ -183,8 +185,29 @@ def navigation(root, env, count, pause):
             p95_change_gap_ms=round(statistics.quantiles(gaps,n=100,method="inclusive")[94],2))))
 
 
+def repeat():
+    # Keep the application native Wayland. Only the extra XWayland server changes.
+    results = []
+    for enabled in (True, False, False, True, False, True, True, False):
+        with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp:
+            root = Path(temp)
+            with compositor(root, enabled) as live:
+                trials = []
+                for i in range(3):
+                    trial = root / str(i)
+                    path, resident, pages = uncached_copy(trial)
+                    assert resident == 0, (resident, pages)
+                    with window(path, trial / "profile", "wayland", live) as ms:
+                        trials.append(ms)
+                results.append(dict(xwayland_enabled=enabled, map_ms=trials))
+    print("REPEATS", json.dumps(results))
+
+
 if __name__ == "__main__":
     assert digest(PACKAGE / BINARY) == EXPECTED
+    if sys.argv[1] == "repeat":
+        repeat()
+        sys.exit(0)
     with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp:
         root = Path(temp)
         with compositor(root) as session:
