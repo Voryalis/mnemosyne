@@ -1,4 +1,4 @@
-name: PR 11 Linux download and performance
+name: PR 11 portable Linux test and matched build comparison
 on:
   push:
     branches: ['test/pr11-linux-95c4d4f']
@@ -6,10 +6,10 @@ permissions:
   contents: read
 jobs:
   preview:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
-      PREVIEW: mnemosyne-pr11-95c4d4f-linux-x86_64
+      PREVIEW: mnemosyne-pr11-linux-x86_64
       BASELINE: mnemosyne-0.1.1-linux-x86_64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -40,24 +40,41 @@ jobs:
           sh desktop/preview/package.sh source "$PREVIEW"
           tar -czf "$PREVIEW.tar.gz" "$PREVIEW"
           sha256sum "$PREVIEW.tar.gz"
+          sha256sum "$PREVIEW/target/release/mnemosyne-desktop"
+          objdump -T "$PREVIEW/target/release/mnemosyne-desktop" | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1
           mkdir unpacked
           tar -xzf "$PREVIEW.tar.gz" -C unpacked
           (cd "unpacked/$PREVIEW" && sha256sum -c SHA256SUMS && ./test.sh --launch --help)
       - name: Upload the standalone test download
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          path: mnemosyne-pr11-95c4d4f-linux-x86_64.tar.gz
+          path: mnemosyne-pr11-linux-x86_64.tar.gz
           archive: false
           retention-days: 30
           if-no-files-found: error
-      - name: Prepare disposable displays and verified v0.1.1 comparison
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 646bfeb17ba697621af7e907555b44a2e63036d6
+          path: mnemosyne-0.1.1-linux-x86_64
+          persist-credentials: false
+      - name: Prepare displays and rebuild v0.1.1 with the same compiler and libc
         run: |
           set -euo pipefail
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends xvfb xdotool libxkbcommon-x11-0 sway imagemagick fonts-dejavu-core
-          curl -fLsS --retry 3 "https://github.com/Voryalis/mnemosyne/releases/download/v0.1.1/$BASELINE.tar.gz" -o baseline.tar.gz
-          echo "9dc6993c16d1b891a7b5cc7f748de9e4bb6406438e288a6fa758fe4776adf8ec  baseline.tar.gz" | sha256sum -c
-          tar -xzf baseline.tar.gz
+          # Reuse the locked third-party build cache, then compile the tag's desktop afresh.
+          mv source/target "$BASELINE/target"
+          (
+            cd "$BASELINE"
+            test "$(git rev-parse HEAD)" = "646bfeb17ba697621af7e907555b44a2e63036d6"
+            cargo +stable clean --offline -p mnemosyne-desktop --release
+            python3 -B desktop/tools/build-full-redraw.py --release
+          )
+          if cmp -s "$BASELINE/target/release/mnemosyne-desktop" "$PREVIEW/target/release/mnemosyne-desktop"; then
+            echo "Baseline and candidate must be distinct" >&2
+            exit 1
+          fi
+          getconf GNU_LIBC_VERSION
           cat /etc/os-release
           java -version
       - name: Paired X11 measurements and owned Java session
@@ -76,6 +93,31 @@ jobs:
             echo "Theme $theme"
             python3 -B desktop/tools/hover-probe.py --theme "$theme" --binary "$binary" "frames-$theme"
           done
+      - name: Exercise the one-command launcher on native Wayland
+        if: always() && steps.x11.outcome == 'success'
+        run: |
+          PYTHONPATH=desktop/preview python3 -B - <<'PYTHON'
+          import json, os, tempfile, time
+          from pathlib import Path
+          from compare import isolated_environment, process, sway_display
+          from performance import BINARY, digest
+          preview = (Path("unpacked") / os.environ["PREVIEW"]).resolve()
+          with tempfile.TemporaryDirectory() as work:
+              env = dict(isolated_environment(Path(work)), XDG_RUNTIME_DIR=work)
+              with sway_display(Path(work), env) as live:
+                  with process([preview / "test.sh"], env=live, cwd=work) as app:
+                      deadline = time.monotonic() + 40
+                      while not list(preview.glob("performance-*.json")):
+                          if time.monotonic() > deadline or app.poll() is not None:
+                              raise RuntimeError("The launcher did not produce an idle measurement")
+                          time.sleep(0.5)
+                      time.sleep(0.2)
+                      data = json.loads(next(preview.glob("performance-*.json")).read_text())
+                      assert app.poll() is None and data["display"] == "sway"
+                      assert data["binary_sha256"] == digest(preview / BINARY)
+                      assert data["idle"]["seconds"] >= 20
+                      print("LAUNCHER", json.dumps(data), flush=True)
+          PYTHON
       - name: Upload timings
         if: always() && steps.x11.outcome != 'skipped'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

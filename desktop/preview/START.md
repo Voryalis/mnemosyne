@@ -1,6 +1,6 @@
 # Mnemosyne PR #11 · Linux x86_64
 
-This is the development build at 95c4d4f. The status bar still says 0.1.1. The preview includes the corrected full-redraw desktop and Java backend. No Git checkout, Rust or Maven is needed.
+This is the development build at 95c4d4f. The status bar still says 0.1.1. The Linux binary is built on Ubuntu 24.04 for broader glibc compatibility. The preview includes the corrected full-redraw desktop and Java backend. No Git checkout, Rust or Maven is needed.
 
 1. Extract the archive into a new directory. Open a terminal in the extracted folder.
 2. Run `./test.sh` with Python 3 under Hyprland, Sway or X11. Leave the window idle for 21 seconds. The launcher reports process memory, CPU and, when supported, time to a mapped window. It saves a small performance JSON next to this file and keeps the desktop open. There is no automatic upload.
