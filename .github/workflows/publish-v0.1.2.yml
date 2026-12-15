@@ -1,0 +1,233 @@
+name: Publish Mnemosyne desktop v0.1.2
+on:
+  push:
+    branches: ['release/v0.1.2']
+    paths: ['.github/workflows/publish-v0.1.2.yml']
+permissions:
+  contents: read
+concurrency:
+  group: mnemosyne-release-0.1.2
+  cancel-in-progress: false
+env:
+  SOURCE_REV: '2e33485dd633576a23a50b4b924afc7a97cd0b65'
+  BUNDLE: mnemosyne-0.1.2-linux-x86_64
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      archive_id: ${{ steps.upload.outputs.artifact-id }}
+      checksum: ${{ steps.pack.outputs.checksum }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: '${{ env.SOURCE_REV }}'
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Confirm release source and reuse the tested Java backend
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_REV"
+          git diff --exit-code 646bfeb17ba697621af7e907555b44a2e63036d6 HEAD -- src scripts tests pom.xml requirements-socks.txt
+          git diff --exit-code ce5be46dfa159493b450f122fccb5b21437afdbb HEAD -- desktop/src desktop/tools
+          archive=mnemosyne-0.1.1-linux-x86_64.tar.gz
+          curl -fsSL --retry 4 "https://github.com/Voryalis/mnemosyne/releases/download/v0.1.1/$archive" -o "$RUNNER_TEMP/$archive"
+          echo "9dc6993c16d1b891a7b5cc7f748de9e4bb6406438e288a6fa758fe4776adf8ec  $RUNNER_TEMP/$archive" | sha256sum -c
+          mkdir -p target
+          tar -xOzf "$RUNNER_TEMP/$archive" "mnemosyne-0.1.1-linux-x86_64/target/mnemosyne.jar" > target/mnemosyne.jar
+          echo "5cb3d875b9b6c2cbf5c9453e194ec786ccaf9a2be7216a633d5e22bb3625bcf8  target/mnemosyne.jar" | sha256sum -c
+      - name: Build full-redraw Linux desktop and exercise Java handshake
+        env:
+          MNEMOSYNE_TEST_BACKEND_JAR: ${{ github.workspace }}/target/mnemosyne.jar
+        run: |
+          set -euo pipefail
+          rustup update stable --no-self-update
+          python3 -B desktop/tools/build-full-redraw.py --release --test
+      - name: Test bundle and embedded version, checksums and launcher
+        id: pack
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          test "$(git rev-parse HEAD)" = "$SOURCE_REV"
+          git diff --exit-code HEAD -- desktop scripts Cargo.lock Cargo.toml src pom.xml
+          python3 - <<'PY'
+          from pathlib import Path
+          import tomllib
+          meta=tomllib.loads(Path("desktop/Cargo.toml").read_text())["package"]
+          locked=tomllib.loads(Path("Cargo.lock").read_text())["package"]
+          assert meta["name"]=="mnemosyne-desktop" and meta["version"]=="0.1.2"
+          assert [p["version"] for p in locked if p["name"]==meta["name"]]==["0.1.2"]
+          assert b"Desktop 0.1.2" in Path("target/release/mnemosyne-desktop").read_bytes()
+          PY
+          bundle=mnemosyne-0.1.2-linux-x86_64
+          mkdir "$bundle"
+          mkdir -p "$bundle/target/release"
+          git archive --format=tar HEAD LICENSE README.md scripts requirements-socks.txt docs ROADMAP.md | tar -xf - -C "$bundle"
+          install -m 755 target/release/mnemosyne-desktop "$bundle/target/release/"
+          install -m 644 target/mnemosyne.jar "$bundle/target/"
+          printf '%s\n' "$SOURCE_REV" > "$bundle/SOURCE"
+          cat > "$bundle/launch.sh" <<'LAUNCHER'
+          #!/bin/sh
+          set -eu
+          cd "$(dirname "$0")"
+          exec ./target/release/mnemosyne-desktop "$@"
+          LAUNCHER
+          chmod 755 "$bundle/launch.sh"
+          cat > "$bundle/INSTALL.md" <<'INSTALLATION'
+          # Mnemosyne desktop preview v0.1.2
+
+          ## Linux x86_64
+
+          This archive contains the full-redraw desktop, the Java 0.1.0 backend and the matching Python maintenance scripts. Desktop access is read-only. This Linux build requires glibc 2.39 or newer. You need Java 21 for the backend and an unlocked Linux Secret Service for saved credentials.
+
+          On CachyOS or Arch, install missing runtime packages with
+
+          ```sh
+          sudo pacman -S --needed jdk21-openjdk fontconfig ttf-dejavu wayland libxkbcommon libxkbcommon-x11 libx11 libxcb libxrandr libxi libxcursor libxinerama libsecret
+          ```
+
+          Open a terminal in the extracted directory and run
+
+          ```sh
+          sha256sum -c SHA256SUMS
+          ./launch.sh --display-backend wayland
+          ```
+
+          For X11 or XWayland use `./launch.sh --display-backend x11`. You can also run `./launch.sh` for automatic display selection.
+
+          ## First connection
+
+          1. Choose **Set up Zotero** and locate **Local backend**. Check the full path to this copy of `target/mnemosyne.jar`.
+          2. Choose **Review path and automatic discovery** for a fresh profile or **Review this path** to keep existing library IDs.
+          3. Review the library and proxy settings. Keep `auto` for automatic discovery with an API key. Choose **Save settings** and return to **Setup**.
+          4. For private libraries, use a Zotero key with read access to the intended libraries. Choose **Save or replace key** only if you intend to change the shared desktop credential. A launch-time `ZOTERO_API_KEY` takes precedence.
+          5. Choose **Start backend**, **Check Zotero** and **Open libraries**. If several libraries are available, choose the correct name and ID. Press **Ctrl+F** to search.
+
+          ## Upgrading from v0.1.1
+
+          Extract to a separate directory and close the previous desktop before launching this build. Saved backend paths remain in effect. To switch, select the new JAR in **Setup**, review it and save. If you previously launched with a working-directory JAR alone, approve its path once. Keep the old directory until you have verified the new connection. To go back, select and save the old JAR and reopen the previous desktop.
+
+          The PR test launcher used a separate settings directory. The regular launcher uses your normal desktop profile. Both use the same Secret Service entry. The Python maintenance tools are separate from the desktop and require Python 3.10+ and, for SOCKS5, the dependency in `requirements-socks.txt`. Existing MCP deployments can stay in place.
+          INSTALLATION
+          (
+            cd "$bundle"
+            find . -type f ! -name SHA256SUMS -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > SHA256SUMS
+          )
+          tar --sort=name --mtime="@$(git show -s --format=%ct HEAD)" --owner=0 --group=0 --numeric-owner -czf "$bundle.tar.gz" "$bundle"
+          sha256sum "$bundle.tar.gz" | tee "$bundle.tar.gz.sha256"
+          sha256sum -c "$bundle.tar.gz.sha256"
+          test_dir="$(mktemp -d)/Extracted files"
+          mkdir -p "$test_dir"
+          tar -xzf "$bundle.tar.gz" -C "$test_dir"
+          (cd "$test_dir/$bundle" && sha256sum --quiet -c SHA256SUMS)
+          test "$(cat "$test_dir/$bundle/SOURCE")" = "$SOURCE_REV"
+          cmp "$test_dir/$bundle/target/release/mnemosyne-desktop" target/release/mnemosyne-desktop
+          cmp "$test_dir/$bundle/target/mnemosyne.jar" target/mnemosyne.jar
+          "$test_dir/$bundle/launch.sh" --help
+          sha256sum "$bundle/target/release/mnemosyne-desktop" "$bundle/target/mnemosyne.jar"
+          objdump -T "$bundle/target/release/mnemosyne-desktop" | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1
+          glibc=$(objdump -T "$bundle/target/release/mnemosyne-desktop" | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1)
+          test "$glibc" = GLIBC_2.39
+          echo "checksum=$(cut -d' ' -f1 "$bundle.tar.gz.sha256")" >> "$GITHUB_OUTPUT"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends xvfb xdotool imagemagick libxkbcommon-x11-0 fonts-dejavu-core
+          candidate="$test_dir/$bundle/target/release/mnemosyne-desktop"
+          python3 -B desktop/tools/check-settings-approval-x11.py "$candidate"
+          python3 -B desktop/tools/hover-probe.py --theme aqua-graphite --scale 1.25 --binary "$candidate" "$RUNNER_TEMP/frames"
+      - name: Transfer the verified archive
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          path: mnemosyne-0.1.2-linux-x86_64.tar.gz
+          archive: false
+          retention-days: 7
+          if-no-files-found: error
+  publish:
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 24
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Check both main workflows on the release commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for i in {1..70}; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$SOURCE_REV&branch=main&event=push" > checks.json
+            jq -r '.workflow_runs[] | [.name, .status, .conclusion] | @tsv' checks.json
+            if jq -e --arg sha "$SOURCE_REV" '[.workflow_runs[] | select(.head_sha==$sha and .conclusion=="success") | .path] | contains([".github/workflows/desktop.yml", ".github/workflows/maven.yml"])' checks.json >/dev/null; then
+              exit 0
+            fi
+            if jq -e 'any(.workflow_runs[]; .status=="completed" and .conclusion!="success")' checks.json >/dev/null; then
+              exit 1
+            fi
+            sleep 15
+          done
+          exit 1
+      - name: Publish both assets and mark v0.1.2 as Latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ARCHIVE_ID: ${{ needs.package.outputs.archive_id }}
+          CHECKSUM: ${{ needs.package.outputs.checksum }}
+        run: |
+          set -euo pipefail
+          test "$GH_REPO" = Voryalis/mnemosyne
+          test "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" = "$SOURCE_REV"
+          existing=$(gh api "repos/$GH_REPO/git/matching-refs/tags/v0.1.2" --jq '.[] | select(.ref=="refs/tags/v0.1.2") | .ref')
+          test -z "$existing"
+          test "$(gh api "repos/$GH_REPO" --jq .private)" = false
+          [[ "$ARCHIVE_ID" =~ ^[0-9]+$ && "$CHECKSUM" =~ ^[0-9a-f]{64}$ ]]
+          gh api "repos/$GH_REPO/actions/artifacts/$ARCHIVE_ID/zip" > "$BUNDLE.tar.gz"
+          echo "$CHECKSUM  $BUNDLE.tar.gz" > "$BUNDLE.tar.gz.sha256"
+          sha256sum -c "$BUNDLE.tar.gz.sha256"
+          gh api "repos/$GH_REPO/contents/docs/release-notes-v0.1.2.md?ref=$SOURCE_REV" -H 'Accept: application/vnd.github.raw+json' > notes.md
+          grep -q '^# Mnemosyne desktop v0.1.2' notes.md
+          printf '\n[Verified source](https://github.com/%s/commit/%s) · [Linux build](https://github.com/%s/actions/runs/%s)\n\nArchive SHA-256 `%s`\n' "$GH_REPO" "$SOURCE_REV" "$GH_REPO" "$GITHUB_RUN_ID" "$CHECKSUM" >> notes.md
+          gh release create v0.1.2 --target "$SOURCE_REV" --latest --title 'Mnemosyne v0.1.2 — Desktop setup and browsing' --notes-file notes.md "$BUNDLE.tar.gz" "$BUNDLE.tar.gz.sha256"
+          gh api "repos/$GH_REPO/releases/tags/v0.1.2" --jq '{id,tag_name,draft,prerelease,target_commitish,assets:[.assets[]|{name,size,digest,browser_download_url}]}'
+  public-download:
+    needs: [package, publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    permissions:
+      contents: read
+    steps:
+      - name: Confirm Latest, tag target and asset list
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for i in {1..24}; do
+            if gh api "repos/$GITHUB_REPOSITORY/releases/latest" > latest.json && jq -e --arg name "$BUNDLE" '.tag_name=="v0.1.2" and .prerelease==false and .draft==false and ([.assets[].name]|sort)==[($name+".tar.gz"),($name+".tar.gz.sha256")]' latest.json; then
+              break
+            fi
+            sleep 5
+          done
+          jq -e '.tag_name=="v0.1.2" and .prerelease==false and .draft==false' latest.json
+          jq '{html_url,tag_name,draft,prerelease,assets:[.assets[] | {name,size,digest}]}' latest.json
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/v0.1.2" --jq .sha)" = "$SOURCE_REV"
+      - name: Download both public assets without credentials
+        env:
+          CHECKSUM: ${{ needs.package.outputs.checksum }}
+        run: |
+          set -euo pipefail
+          for name in "$BUNDLE.tar.gz" "$BUNDLE.tar.gz.sha256"; do
+            curl -fsSL --retry 5 --retry-all-errors --retry-delay 4 "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/$name" -o "$name"
+          done
+          echo "$CHECKSUM  $BUNDLE.tar.gz" | cmp - "$BUNDLE.tar.gz.sha256"
+          sha256sum -c "$BUNDLE.tar.gz.sha256"
+          sha256sum "$BUNDLE.tar.gz"
+          tar -xzf "$BUNDLE.tar.gz"
+          test "$(cat "$BUNDLE/SOURCE")" = "$SOURCE_REV"
+          (cd "$BUNDLE" && sha256sum -c SHA256SUMS)
+          "$BUNDLE/launch.sh" --help
+          echo "Verified public release v0.1.2 at $SOURCE_REV"
