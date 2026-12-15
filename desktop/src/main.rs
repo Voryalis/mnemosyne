@@ -111,6 +111,7 @@ enum Ui {
     Read(research::Query),
     BackToResults,
     CopyResearch(String),
+    CopyBibTeX,
     MovePage(bool),
     ChooseTheme(Preference),
     CycleTheme,
@@ -200,7 +201,7 @@ struct ReadResult {
     screen: Page,
     query: research::Query,
     reply: research::Reply,
-    offsets: Vec<usize>,
+    offsets: Vec<research::Position>,
 }
 
 impl App {
@@ -466,7 +467,8 @@ impl App {
         self.read_problem = None;
         let (sender, receiver) = oneshot::channel();
         self.cancel = Some(sender);
-        Task::perform(
+        let show_progress = query.is_text();
+        let task = Task::perform(
             async move {
                 let (client, result) = client.read_cancellable(&library, &query, receiver).await;
                 Message::ReadFinished {
@@ -477,7 +479,12 @@ impl App {
                 }
             },
             |message| message,
-        )
+        );
+        if show_progress {
+            Task::batch([task, keyboard_focus::reset_scroll()])
+        } else {
+            task
+        }
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
@@ -609,6 +616,7 @@ impl App {
             }
             Message::Ui(Ui::FocusSearch) => self
                 .open_page(Page::Research)
+                .chain(keyboard_focus::reset_scroll())
                 .chain(iced::widget::operation::focus(keyboard_focus::SEARCH_FIELD)),
             Message::Ui(Ui::Search)
                 if self.page == Page::Research && !self.search_input.trim().is_empty() =>
@@ -636,7 +644,7 @@ impl App {
                     reset_scroll = self
                         .read_result
                         .as_ref()
-                        .is_some_and(|result| matches!(result.query, research::Query::Note { .. }));
+                        .is_some_and(|result| result.query.is_text());
                     self.read_result = self.read_back.pop();
                 }
                 if reset_scroll {
@@ -646,6 +654,16 @@ impl App {
                 }
             }
             Message::Ui(Ui::CopyResearch(value)) => iced::clipboard::write(value),
+            Message::Ui(Ui::CopyBibTeX) => match self.read_result.as_ref() {
+                Some(ReadResult {
+                    screen,
+                    reply: research::Reply::BibTeX(entry),
+                    ..
+                }) if *screen == self.page && !entry.trim().is_empty() => {
+                    iced::clipboard::write(entry.clone())
+                }
+                _ => Task::none(),
+            },
             Message::ReadFinished {
                 screen,
                 query,
@@ -662,21 +680,20 @@ impl App {
                 }
                 match result {
                     Ok(reply) if self.client.is_some() => {
-                        let show_note_start =
-                            screen == self.page && matches!(query, research::Query::Note { .. });
+                        let show_text_start = screen == self.page && query.is_text();
                         let previous = self.read_result.take().filter(|item| item.screen == screen);
                         let mut offsets = Vec::new();
                         if let Some(previous) = previous {
                             if query.drills_from(&previous.query) {
                                 self.read_back.push(previous);
-                            } else if query.page(previous.query.start()).as_ref()
+                            } else if query.at(previous.query.position()).as_ref()
                                 == Some(&previous.query)
                             {
                                 offsets = previous.offsets;
                                 research::update_offsets(
                                     &mut offsets,
-                                    previous.query.start(),
-                                    query.start(),
+                                    previous.query.position(),
+                                    query.position(),
                                 );
                             } else {
                                 self.read_back.clear();
@@ -690,8 +707,8 @@ impl App {
                             reply,
                             offsets,
                         });
-                        if show_note_start {
-                            keyboard_focus::reset_scroll()
+                        if show_text_start {
+                            keyboard_focus::reveal_reader()
                         } else {
                             Task::none()
                         }
@@ -702,7 +719,11 @@ impl App {
                     }
                     Err(problem) => {
                         self.read_problem = Some((screen, problem));
-                        Task::none()
+                        if screen == self.page {
+                            keyboard_focus::reset_scroll()
+                        } else {
+                            Task::none()
+                        }
                     }
                 }
             }

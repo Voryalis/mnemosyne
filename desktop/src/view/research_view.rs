@@ -197,7 +197,16 @@ pub(super) fn workspace(app: &App, t: Tokens) -> Element<'_, Ui> {
     if let Some(result) = &app.read_result
         && result.screen == app.page
     {
-        workspace = workspace.push(research_result(app, result, t, enabled));
+        let panel = research_result(app, result, t, enabled);
+        workspace = if result.query.is_text() {
+            workspace.push(
+                container(panel)
+                    .id(crate::keyboard_focus::READER)
+                    .width(Fill),
+            )
+        } else {
+            workspace.push(panel)
+        };
     }
     workspace.into()
 }
@@ -349,6 +358,13 @@ fn research_result<'a>(
                         Some(Ui::CopyResearch(reference.citation()))
                     ),
                     action(
+                        "View BibTeX",
+                        t,
+                        (enabled && valid_item_key(&item.key)).then(|| Ui::Read(Query::BibTeX {
+                            key: item.key.clone()
+                        }))
+                    ),
+                    action(
                         "Copy source URL",
                         t,
                         url::Url::parse(&reference.url)
@@ -398,29 +414,35 @@ fn research_result<'a>(
                     ));
                     continue;
                 }
-                rows = rows.push(
-                    container(
-                        column![
-                            text(title)
-                                .size(theme::TEXT)
-                                .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
-                            text(description)
-                                .size(theme::SMALL)
-                                .color(t.secondary)
-                                .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
-                        ]
-                        .spacing(4),
-                    )
-                    .padding([8, 12])
-                    .width(Fill)
-                    .style(move |_| {
-                        t.surface(if index.is_multiple_of(2) {
-                            t.panel
+                let Query::Children { key: parent, .. } = query else {
+                    continue;
+                };
+                let (detail, control) = match item.unavailable_reason(parent) {
+                    Some(reason) => {
+                        let description = if description.is_empty() {
+                            reason.to_owned()
                         } else {
-                            t.alternate
-                        })
-                    }),
-                );
+                            format!("{description} · {reason}")
+                        };
+                        (description, iced::widget::Space::new().into())
+                    }
+                    None => (
+                        description,
+                        action(
+                            "Read text",
+                            t,
+                            enabled.then(|| {
+                                Ui::Read(Query::Attachment {
+                                    key: item.key.clone(),
+                                    parent: parent.clone(),
+                                    page: 1,
+                                    offset: 0,
+                                })
+                            }),
+                        ),
+                    ),
+                };
+                rows = rows.push(result_row(title.to_owned(), detail, control, index, t));
             }
             let title = match kind {
                 ChildKind::Attachments => "Attachments",
@@ -431,7 +453,33 @@ fn research_result<'a>(
                 page.items.is_empty().then_some("No entries on this page."),
             )
         }
-        Reply::Note(chunk) => {
+        Reply::Note(chunk) | Reply::Attachment(crate::research::AttachmentChunk { chunk, .. }) => {
+            let (title, no_text) = if let Reply::Attachment(doc) = reply {
+                let source = &doc.source;
+                rows = rows.push(
+                    container(
+                        column![
+                            heading(&source.bibliography.title, 16)
+                                .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+                            text(format!("{} · {}", source.item_key, doc.location()))
+                                .size(theme::SMALL)
+                                .color(t.secondary),
+                        ]
+                        .spacing(4),
+                    )
+                    .padding([8, 12]),
+                );
+                (
+                    "Attachment text",
+                    if doc.page.is_some() {
+                        "No text could be extracted from this PDF page."
+                    } else {
+                        "This file has no extractable text."
+                    },
+                )
+            } else {
+                ("Note text", "This note has no text.")
+            };
             if !chunk.text.is_empty() {
                 rows = rows.push(
                     container(
@@ -456,9 +504,23 @@ fn research_result<'a>(
                     .padding(8),
                 );
             }
+            (title, chunk.text.is_empty().then_some(no_text))
+        }
+        Reply::BibTeX(value) => {
+            let empty = value.trim().is_empty();
+            if !empty {
+                let (preview, shortened) = crate::research::bibtex_preview(value);
+                let body = column![action("Copy BibTeX", t, Some(Ui::CopyBibTeX))]
+                    .push(shortened.then(|| text("Showing the first 4,096 characters. Copy BibTeX includes the full entry.")
+                        .size(theme::SMALL).color(t.secondary)))
+                    .push(text(preview).font(iced::Font::MONOSPACE)
+                        .size(theme::TEXT).wrapping(iced::widget::text::Wrapping::WordOrGlyph))
+                    .spacing(8);
+                rows = rows.push(container(body).padding(12));
+            }
             (
-                "Note text",
-                chunk.text.is_empty().then_some("This note has no text."),
+                "BibTeX",
+                empty.then_some("Zotero returned no BibTeX for this reference."),
             )
         }
         Reply::Duplicates(scan) => {
@@ -514,7 +576,10 @@ fn research_result<'a>(
     if let Some(empty) = empty {
         rows = rows.push(container(text(empty).size(theme::TEXT).color(t.secondary)).padding(8));
     }
-    let previous = result.offsets.last().and_then(|&start| query.page(start));
+    let previous = result
+        .offsets
+        .last()
+        .and_then(|&position| query.at(position));
     let next = reply.next(query);
     let show_navigation = previous.is_some() || next.is_some() || !app.read_back.is_empty();
     if show_navigation {
@@ -523,7 +588,26 @@ fn research_result<'a>(
             if !app.read_back.is_empty() {
                 controls = controls.push(action("Back", t, enabled.then_some(Ui::BackToResults)));
             }
-            if previous.is_some() || next.is_some() {
+            if matches!(reply, Reply::Attachment(_)) {
+                let page = query.position().page;
+                for (target, same, other) in [
+                    (&previous, "Previous chunk", "Previous page"),
+                    (&next, "Next chunk", "Next page"),
+                ] {
+                    if let Some(target) = target {
+                        let label = if target.position().page == page {
+                            same
+                        } else {
+                            other
+                        };
+                        controls = controls.push(action(
+                            label,
+                            t,
+                            enabled.then(|| Ui::Read(target.clone())),
+                        ));
+                    }
+                }
+            } else if previous.is_some() || next.is_some() {
                 let (previous_label, next_label) = if matches!(reply, Reply::Note(_)) {
                     ("Previous chunk", "Next chunk")
                 } else {
@@ -544,7 +628,15 @@ fn research_result<'a>(
             container(controls.wrap()).padding(8)
         };
         rows = column![navigation(), rows].spacing(2);
-        if !matches!(reply, Reply::Detail(_)) {
+        let repeat_controls = match reply {
+            Reply::Detail(_) | Reply::BibTeX(_) => false,
+            Reply::Attachment(doc) => {
+                doc.chunk.text.len() > 350 || doc.chunk.text.lines().count() > 6
+            }
+            Reply::Children(_, page) => page.items.len() > 4,
+            _ => true,
+        };
+        if repeat_controls {
             rows = rows.push(navigation());
         }
     }

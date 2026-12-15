@@ -15,6 +15,57 @@ pub fn reset_scroll<T>() -> Task<T> {
     operation::snap_to(WORKSPACE, RelativeOffset::START)
 }
 
+pub const READER: &str = "research-reader";
+
+pub fn reveal_reader<T: Send + 'static>() -> Task<T> {
+    operate(ReaderBounds::default()).then(|y| {
+        operation::scroll_to(
+            WORKSPACE,
+            AbsoluteOffset {
+                x: None,
+                y: Some(y),
+            },
+        )
+    })
+}
+
+// The picker, library list and search field can take up the entire viewport.
+// Measure the actual reader location so wrapped titles and scaling are respected.
+#[derive(Default)]
+struct ReaderBounds {
+    viewport: Option<f32>,
+    top: Option<f32>,
+}
+
+impl Operation<f32> for ReaderBounds {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<f32>)) {
+        operate(self);
+    }
+
+    fn scrollable(
+        &mut self,
+        id: Option<&Id>,
+        bounds: Rectangle,
+        _: Rectangle,
+        _: Vector,
+        _: &mut dyn Scrollable,
+    ) {
+        if id == Some(&Id::new(WORKSPACE)) {
+            self.viewport = Some(bounds.y);
+        }
+    }
+
+    fn container(&mut self, id: Option<&Id>, bounds: Rectangle) {
+        if id == Some(&Id::new(READER)) {
+            self.top = self.viewport.map(|y| (bounds.y - y - 8.0).max(0.0));
+        }
+    }
+
+    fn finish(&self) -> Outcome<f32> {
+        self.top.map_or(Outcome::None, Outcome::Some)
+    }
+}
+
 pub fn move_focus<T: Send + 'static>(forward: bool) -> Task<T> {
     let focus = if forward {
         operation::focus_next()
@@ -101,6 +152,26 @@ fn reveal_offset(viewport: Rectangle, current: f32, focused: Rectangle) -> Optio
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reader_targets_the_panel_after_wrapped_controls() {
+        let mut reader = ReaderBounds {
+            viewport: Some(48.0),
+            ..Default::default()
+        };
+        let bounds = Rectangle {
+            x: 60.0,
+            y: 284.0,
+            width: 430.0,
+            height: 900.0,
+        };
+        reader.container(Some(&Id::new(SIDEBAR)), bounds);
+        assert!(matches!(reader.finish(), Outcome::None));
+        reader.container(Some(&Id::new(READER)), bounds);
+        assert!(matches!(reader.finish(), Outcome::Some(228.0)));
+        reader.container(Some(&Id::new(READER)), Rectangle { y: 50.0, ..bounds });
+        assert!(matches!(reader.finish(), Outcome::Some(0.0)));
+    }
 
     #[test]
     fn tab_reveals_offscreen_fields_without_moving_an_already_visible_field() {
