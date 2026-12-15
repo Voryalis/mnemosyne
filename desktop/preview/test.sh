@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")"
 sha256sum --quiet -c SHA256SUMS
 umask 077
-export XDG_CONFIG_HOME="${XDG_STATE_HOME:-$HOME/.local/state}/mnemosyne-preview/95c4d4f"
+export XDG_CONFIG_HOME="${XDG_STATE_HOME:-$HOME/.local/state}/mnemosyne-preview/ce5be46"
 mkdir -p "$XDG_CONFIG_HOME"
 unset MNEMOSYNE_BACKEND_JAR MNEMOSYNE_PROXY ZOTERO_GROUP_IDS ZOTERO_USER_ID ZOTERO_API_KEY
 case "${1:-}" in

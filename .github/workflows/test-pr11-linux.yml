@@ -17,21 +17,26 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: 95c4d4feb0ef84aa0f57e7e93b4bdb403b4c852f
+          ref: ce5be46dfa159493b450f122fccb5b21437afdbb
           path: source
           persist-credentials: false
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
         with:
           distribution: temurin
           java-version: '21'
-          cache: maven
       - name: Build the tested PR revision with full redraw
         working-directory: source
         run: |
           set -euo pipefail
           rustup update stable --no-self-update
           rustup run stable rustc --version
-          mvn --batch-mode --no-transfer-progress clean verify
+          # The backend tree is unchanged since v0.1.1. Verify and reuse its published JAR.
+          archive="mnemosyne-0.1.1-linux-x86_64.tar.gz"
+          curl -fLsS --retry 3 "https://github.com/Voryalis/mnemosyne/releases/download/v0.1.1/$archive" -o "$RUNNER_TEMP/$archive"
+          echo "9dc6993c16d1b891a7b5cc7f748de9e4bb6406438e288a6fa758fe4776adf8ec  $RUNNER_TEMP/$archive" | sha256sum -c
+          mkdir -p target
+          tar -xOzf "$RUNNER_TEMP/$archive" "mnemosyne-0.1.1-linux-x86_64/target/mnemosyne.jar" > target/mnemosyne.jar
+          echo "5cb3d875b9b6c2cbf5c9453e194ec786ccaf9a2be7216a633d5e22bb3625bcf8  target/mnemosyne.jar" | sha256sum -c
           export MNEMOSYNE_TEST_BACKEND_JAR="$PWD/target/mnemosyne.jar"
           python3 -B desktop/tools/build-full-redraw.py --release --test
       - name: Package the exact executable and backend
@@ -91,7 +96,7 @@ jobs:
           python3 -B desktop/tools/check-settings-approval-x11.py "$binary"
           for theme in nivoryth aqua-graphite obsidian-graphite; do
             echo "Theme $theme"
-            python3 -B desktop/tools/hover-probe.py --theme "$theme" --binary "$binary" "frames-$theme"
+            python3 -B source/desktop/tools/hover-probe.py --theme "$theme" --binary "$binary" "frames-$theme"
           done
       - name: Exercise the one-command launcher on native Wayland
         if: always() && steps.x11.outcome == 'success'
@@ -122,7 +127,7 @@ jobs:
         if: always() && steps.x11.outcome != 'skipped'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: performance-pr11-95c4d4f
+          name: performance-pr11-ce5be46
           path: comparison-*.json
           retention-days: 30
           if-no-files-found: warn
