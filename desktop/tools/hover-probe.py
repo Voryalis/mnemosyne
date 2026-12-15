@@ -10,6 +10,7 @@ import argparse
 from functools import partial
 import json
 import pathlib
+import re
 import shutil
 import subprocess
 import tempfile
@@ -33,7 +34,15 @@ def changed(before, after, tolerance="0%"):
     )
     if result.returncode not in (0, 1):
         raise RuntimeError("Image comparison failed")
-    return int(float(result.stderr.strip()))
+    # ImageMagick can append a normalized fraction to the absolute pixel count.
+    number = r"[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?"
+    metric = re.fullmatch(rf"({number})(?:\s+\(({number})\))?", result.stderr.strip())
+    if not metric or (metric[2] is not None and float(metric[2]) > 1):
+        raise RuntimeError("Unexpected ImageMagick pixel count")
+    count = float(metric[1])
+    if not count.is_integer():
+        raise RuntimeError("Expected a whole number of changed pixels")
+    return int(count)
 
 
 def probe(window, out, scale, env=None):

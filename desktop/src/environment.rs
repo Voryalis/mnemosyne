@@ -134,13 +134,11 @@ fn local_findings(config: &Config, has_candidate: bool) -> Vec<Finding> {
     ]
     .iter()
     .any(|path| home_path("HOME", path).is_some_and(|path| path.is_file()));
-    let packaged = env::current_exe().is_ok_and(|exe| {
-        exe.parent()
-            .is_some_and(|dir| dir.join("mnemosyne.jar").is_file())
-    }) || any_file(&[
-        "/usr/share/mnemosyne/mnemosyne.jar",
-        "/opt/mnemosyne/mnemosyne.jar",
-    ]);
+    let packaged = env::current_exe().is_ok_and(|exe| backend::bundled_jar(&exe).is_some())
+        || any_file(&[
+            "/usr/share/mnemosyne/mnemosyne.jar",
+            "/opt/mnemosyne/mnemosyne.jar",
+        ]);
     let configured_worker = env::var_os("MNEMOSYNE_MAINTENANCE_SCRIPT")
         .map(PathBuf::from)
         .is_some_and(|path| path.is_absolute() && path.is_file());
@@ -222,7 +220,7 @@ fn local_findings(config: &Config, has_candidate: bool) -> Vec<Finding> {
             "Backend JAR",
             has_candidate,
             if backend::jar_path(config).is_some() {
-                "The saved or default path is available. Other candidates require review."
+                "The saved or launch-time path is available. Review other paths before use."
             } else {
                 "A candidate is available to review and save before use."
             },

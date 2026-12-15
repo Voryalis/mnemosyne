@@ -42,7 +42,7 @@ impl Problem {
     pub fn description(self) -> &'static str {
         match self {
             Self::Settings => "Check the configured backend path, library IDs, and proxy endpoint.",
-            Self::JarMissing => "Build the Java backend or select its JAR in Settings.",
+            Self::JarMissing => "Review the backend JAR in Setup and save its path in Settings.",
             Self::JavaMissing => "Install Java 21 and make java available on PATH.",
             Self::SessionOwned => "Another desktop instance owns a backend session.",
             Self::SessionLock => {
@@ -122,11 +122,23 @@ pub fn library_routes_configured(config: &Config) -> bool {
 
 pub fn jar_path(config: &Config) -> Option<PathBuf> {
     let path = PathBuf::from(env_value("MNEMOSYNE_BACKEND_JAR", config.jar.clone()));
-    if path.as_os_str().is_empty() {
-        let path = env::current_dir().ok()?.join("target/mnemosyne.jar");
-        return path.is_file().then_some(path);
-    }
     (path.is_absolute() && path.is_file()).then_some(path)
+}
+
+// The Linux archive keeps the executable under target/release and the JAR in target.
+// Discovery can suggest this path even when another directory launched the desktop.
+pub fn bundled_jar(executable: &Path) -> Option<PathBuf> {
+    let directory = executable.parent()?;
+    let adjacent = directory.join("mnemosyne.jar");
+    if adjacent.is_file() {
+        return Some(adjacent);
+    }
+    let target = directory.parent()?;
+    if directory.ends_with("release") && target.ends_with("target") {
+        let jar = target.join("mnemosyne.jar");
+        return jar.is_file().then_some(jar);
+    }
+    None
 }
 
 pub fn jar_candidates(config: &Config) -> Vec<PathBuf> {
@@ -134,12 +146,10 @@ pub fn jar_candidates(config: &Config) -> Vec<PathBuf> {
     for path in [
         jar_path(config),
         env::var_os("MNEMOSYNE_BACKEND_JAR").map(PathBuf::from),
+        env::current_exe().ok().and_then(|exe| bundled_jar(&exe)),
         env::current_dir()
             .ok()
             .map(|dir| dir.join("target/mnemosyne.jar")),
-        env::current_exe()
-            .ok()
-            .and_then(|exe| exe.parent().map(|dir| dir.join("mnemosyne.jar"))),
         Some(PathBuf::from("/usr/share/mnemosyne/mnemosyne.jar")),
         Some(PathBuf::from("/opt/mnemosyne/mnemosyne.jar")),
     ]
@@ -684,6 +694,21 @@ printf '%s' '{"jsonrpc":"2.0","id":1'
         let (client, reply) = client.read_cancellable("group:42", &query, receiver).await;
         assert!(client.is_none());
         assert!(matches!(reply, Err(Problem::Protocol | Problem::Exited)));
+    }
+
+    #[test]
+    fn portable_bundle_discovery_uses_the_executable_location() {
+        let root = tempfile::tempdir().unwrap();
+        let target = root.path().join("Linux preview/target");
+        let binary = target.join("release/mnemosyne-desktop");
+        fs::create_dir_all(binary.parent().unwrap()).unwrap();
+        let jar = target.join("mnemosyne.jar");
+        fs::write(&jar, []).unwrap();
+        assert_eq!(bundled_jar(&binary), Some(jar));
+        assert_eq!(bundled_jar(&target.join("other/desktop")), None);
+        let adjacent = binary.with_file_name("mnemosyne.jar");
+        fs::write(&adjacent, []).unwrap();
+        assert_eq!(bundled_jar(&binary), Some(adjacent));
     }
 
     #[test]

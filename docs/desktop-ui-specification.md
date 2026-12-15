@@ -2,12 +2,12 @@
 
 MNEMOSYNE uses a compositor-managed window with a compact toolbar, sidebar, scrollable workspace and bottom status bar. The three themes share this structure, layout measurements, keyboard commands, actions and data. Controls use small corner radii and visible text states.
 
-| Area | Behavior in v0.1.1 |
+| Area | Development branch behavior |
 | --- | --- |
-| Toolbar | Start, cancel or stop an owned Java session, check Zotero, and open settings |
+| Toolbar | Open Setup when configuration is missing, start, cancel or stop an owned Java session, check Zotero, and open settings |
 | Sidebar | Workspace, Maintenance and System sections with original line icons and a selected row |
-| Overview | Actual backend version when connected, local MCP status, Zotero check status, access mode and readable library count after successful discovery |
-| Libraries | Name, alias and permissions, with paged collections and references for a selected readable library |
+| Overview | The next setup or research action, actual backend version when connected, local MCP status, Zotero check status, access mode and readable library count after successful discovery |
+| Libraries | Name, alias and permissions, automatic selection of a sole readable library, with paged collections and references for a selected readable library |
 | Research | Paged bibliographic search, reference metadata, citation and URL copying, attachment listings, and bounded plain-text note reading |
 | Duplicates | Read-only candidates and matching fields from a bounded scan of the first 100 references |
 | Other maintenance | Explanations of future desktop workflows, with the released MCP tools available separately |
@@ -17,7 +17,7 @@ MNEMOSYNE uses a compositor-managed window with a compact toolbar, sidebar, scro
 | Settings | Instant theme switching and editable JAR, library and proxy settings |
 | Status bar | Backend state, Zotero discovery state, access mode and desktop version |
 
-Alt+↑ and Alt+↓ navigate pages, Alt+T cycles themes and system mode, Alt+B starts, cancels or stops the owned backend, Alt+R checks Zotero, Alt+J rechecks the JAR, Alt+S opens Settings and Alt+D opens Diagnostics. Tab and Shift+Tab move between available action buttons and inputs. Enter or Space activates a focused button. In Settings, Enter in a backend field saves the draft. Alt+O opens Environment setup, Alt+Shift+O rescans, and Alt+A prepares automatic routes for review while on that screen. Alt+M expands or collapses navigation at narrow widths. Alt+L cycles readable library choices on Libraries, Research and Duplicates. Ctrl+F opens Research and focuses its search field when readable libraries are available. Use the corresponding window controls if your compositor reserves a shortcut.
+Alt+↑ and Alt+↓ navigate pages, Alt+T cycles themes and system mode, Alt+B opens Setup when configuration is missing or starts, cancels or stops the owned backend, Alt+R checks Zotero, Alt+J rechecks the JAR, Alt+S opens Settings and Alt+D opens Diagnostics. Tab and Shift+Tab move between available action buttons and inputs. Enter or Space activates a focused button. In Settings, Enter in a backend field saves the draft. Alt+O opens Environment setup, Alt+Shift+O rescans, and Alt+A prepares automatic routes for review while on that screen. Alt+M expands or collapses navigation at narrow widths. Alt+L cycles readable library choices on Libraries, Research and Duplicates. Ctrl+F opens Research and focuses its search field when readable libraries are available. Use the corresponding window controls if your compositor reserves a shortcut.
 
 Acceptance requires an X11 or Wayland window with usable scrolling on resize, three visibly distinct palettes with the same UI geometry, legible state labels, visible field focus and a durable theme preference. The X11 smoke check covered keyboard entry and saving at 750 × 550, then displayed a synthetic connection failure in Diagnostics. Screen-reader behavior and compositor-specific shortcut conflicts need platform validation. Native compositor window borders, close actions and scaling remain platform-managed.
 
@@ -27,13 +27,15 @@ Actual application captures for all three palettes are collected in the [design 
 
 | Logical width | Navigation and workspace |
 | --- | --- |
-| 1200 and above | 213 px sidebar with labels, expanded toolbar, 22 px workspace padding, and full-width forms and tables |
-| 900–1199 | 174 px sidebar, tighter toolbar spacing, and 15 px workspace padding |
-| Below 900 | Collapsible 48 px icon sidebar with tooltips, a compact toolbar, 10 px workspace padding, a theme dropdown, stacked form labels, and stacked library rows |
+| 1200 and above | 240 px sidebar with labels, expanded toolbar, 24 px workspace padding, and full-width forms and tables |
+| 900–1199 | 176 px sidebar, tighter toolbar spacing, and 16 px workspace padding |
+| Below 900 | 48 px icon sidebar with tooltips, expandable to 176 px, a compact toolbar, 10 px workspace padding, a theme dropdown, stacked form labels, and stacked library rows |
 
 Resize events select a breakpoint using logical dimensions. The content and navigation have independent vertical scroll areas. Opening a different screen returns the workspace to the top. Tab and Shift+Tab bring a focused input or button into view in its own scroll area, including the sidebar. Single-line text fields keep horizontal caret scrolling for long paths. The compositor owns decorations and tiling. The desktop requests a minimum window size of 520 × 400 logical pixels.
 
-### Verification matrix
+The [native UI review](desktop-ui-review.md) covers the development branch.
+
+### v0.1.1 verification matrix
 
 The 11 screens rendered in all three themes at 1920 × 1080, 1280 × 800, 960 × 1080, 800 × 900 and 640 × 720 logical pixels on Xvfb at 1× and on native Wayland under nested Weston at 1×. X11 was additionally checked at 1.25× for the 960 and 640 logical widths. Native Wayland was checked at 2× at 640 × 720 logical pixels.
 

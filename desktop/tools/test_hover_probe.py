@@ -15,6 +15,29 @@ probe = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(probe)
 
 
+class PixelCountTest(unittest.TestCase):
+    def test_reads_absolute_counts_with_and_without_a_normalized_fraction(self):
+        for status, output, count in (
+            (0, "0", 0),
+            (0, "0 (0)\n", 0),
+            (1, "3412", 3412),
+            (1, "3412 (0.00740451)", 3412),
+            (1, "1.25e+03 (2.7e-03)", 1250),
+        ):
+            with self.subTest(output=output), patch.object(probe.subprocess, "run") as run:
+                run.return_value.returncode = status
+                run.return_value.stderr = output
+                self.assertEqual(probe.changed("before.png", "after.png"), count)
+
+    def test_rejects_failed_and_malformed_comparisons(self):
+        for status, output in ((2, "0"), (1, ""), (1, "0 warning"), (1, "3.5"), (1, "1 (2)")):
+            with self.subTest(output=output), patch.object(probe.subprocess, "run") as run:
+                run.return_value.returncode = status
+                run.return_value.stderr = output
+                with self.assertRaises(RuntimeError):
+                    probe.changed("before.png", "after.png")
+
+
 class HyprlandCaptureTest(unittest.TestCase):
     def setUp(self):
         self.window = {

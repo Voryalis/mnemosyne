@@ -370,6 +370,13 @@ impl App {
             if success {
                 snapshot.theme = latest_theme;
                 self.config = snapshot;
+                if matches!(
+                    self.problem,
+                    Some(Problem::Settings | Problem::RoutesMissing)
+                ) {
+                    self.problem = None;
+                }
+                self.jar_present = None;
                 probe = self.probe();
                 self.environment = None;
                 if self.environment_scanning {
@@ -391,6 +398,26 @@ impl App {
             Task::none()
         };
         Task::batch([probe, scan, save])
+    }
+
+    fn needs_setup(&self) -> bool {
+        self.activity.is_none()
+            && self.client.is_none()
+            && (self.jar_present == Some(false)
+                || !backend::library_routes_configured(&self.config))
+    }
+
+    fn offer_automatic_routes(&self) -> bool {
+        !backend::library_routes_configured(&self.config)
+            && !backend::library_routes_configured(&self.draft)
+    }
+
+    fn prepare_automatic_routes(&mut self) {
+        self.draft.user = "auto".into();
+        self.draft.groups = "auto".into();
+        self.settings_message = Some(
+            "Review the library settings before saving. Automatic discovery needs a Zotero key.",
+        );
     }
 
     fn can_start(&self) -> bool {
@@ -460,13 +487,11 @@ impl App {
                 self.sidebar_expanded = !self.sidebar_expanded;
                 Task::none()
             }
-            Message::Ui(Ui::ScanEnvironment) if self.page == Page::Setup => self.scan_environment(),
+            Message::Ui(Ui::ScanEnvironment) if self.page == Page::Setup => {
+                Task::batch([self.probe(), self.scan_environment()])
+            }
             Message::Ui(Ui::PrepareAutomaticRoutes) if self.page == Page::Setup => {
-                self.draft.user = "auto".into();
-                self.draft.groups = "auto".into();
-                self.settings_message = Some(
-                    "Review the automatic library routes, then save to use them on the next backend start.",
-                );
+                self.prepare_automatic_routes();
                 self.open_page(Page::Settings)
             }
             Message::Ui(Ui::ReviewJar(path)) if self.page == Page::Setup => {
@@ -477,8 +502,11 @@ impl App {
                     && let Some(path) = path.to_str()
                 {
                     self.draft.jar = path.into();
-                    self.settings_message =
-                        Some("Review the backend path and save before starting it.");
+                    if self.offer_automatic_routes() {
+                        self.prepare_automatic_routes();
+                    } else {
+                        self.settings_message = Some("Review the backend path before saving.");
+                    }
                     return self.open_page(Page::Settings);
                 }
                 Task::none()
@@ -519,6 +547,12 @@ impl App {
             }
             Message::KeyringChanged(change, result) => {
                 self.keyring_busy = false;
+                if result.is_ok()
+                    && matches!(change, keyring::Change::Store)
+                    && self.problem == Some(Problem::CredentialsUnavailable)
+                {
+                    self.problem = None;
+                }
                 self.keyring_message = Some(match result {
                     Ok(()) => (
                         match change {
@@ -735,10 +769,13 @@ impl App {
             Message::Ui(Ui::Probe) => self.probe(),
             Message::Probed(present) => {
                 self.probing = false;
-                self.jar_present = Some(present);
                 if std::mem::take(&mut self.probe_pending) {
                     self.probe()
                 } else {
+                    self.jar_present = Some(present);
+                    if present && self.problem == Some(Problem::JarMissing) {
+                        self.problem = None;
+                    }
                     Task::none()
                 }
             }
@@ -749,6 +786,8 @@ impl App {
             Message::Ui(Ui::StartStop) if self.activity.is_none() && !self.closing => {
                 if self.client.is_some() {
                     self.stop()
+                } else if self.needs_setup() {
+                    self.open_page(Page::Setup)
                 } else if self.can_start() {
                     self.activity = Some(Activity::Starting);
                     self.problem = None;
@@ -767,6 +806,11 @@ impl App {
                 match result {
                     Ok(client) => self.client = Some(client),
                     Err(Problem::Canceled) => {}
+                    Err(Problem::JarMissing) => {
+                        self.jar_present = Some(false);
+                        self.environment = None;
+                        self.record(Problem::JarMissing);
+                    }
                     Err(problem) => self.record(problem),
                 }
                 Task::none()
@@ -816,6 +860,7 @@ impl App {
                 self.cancel = None;
                 self.activity = None;
                 self.discovery = Some(false);
+                let previous_choice = self.library_choice.take();
                 self.libraries.clear();
                 self.clear_reads();
                 self.problem = None;
@@ -823,6 +868,15 @@ impl App {
                     Ok(discovery) if discovery.discovery_status == "ok" => {
                         self.discovery = Some(true);
                         self.libraries = discovery.library_details;
+                        let mut readable = self.libraries.iter().filter(|library| library.read);
+                        self.library_choice = match (readable.next(), readable.next()) {
+                            (Some(only), None) => Some(only.alias.clone()),
+                            _ => previous_choice.filter(|alias| {
+                                self.libraries
+                                    .iter()
+                                    .any(|entry| entry.read && entry.alias == *alias)
+                            }),
+                        };
                     }
                     Ok(_) => self.record(Problem::ZoteroDiscovery),
                     Err(problem) => self.record(problem),
@@ -1071,6 +1125,91 @@ mod tests {
         assert_eq!(app.page, Page::Settings);
         assert_eq!(&app.draft.jar, "/fixture/discovered.jar");
         assert_eq!(&app.config.jar, "/fixture/approved.jar");
+    }
+
+    #[test]
+    fn discovery_selects_only_an_unambiguous_or_previously_readable_library() {
+        let mut app = App::default();
+        let library = |alias: &str, read| Library {
+            alias: alias.into(),
+            name: "Transport".into(),
+            read,
+            write: false,
+        };
+        let discovered = |library_details| {
+            Message::Discovered(
+                None,
+                Ok(Discovery {
+                    discovery_status: "ok".into(),
+                    library_details,
+                }),
+            )
+        };
+        let _ = app.update(discovered(vec![
+            library("group:42", true),
+            library("group:43", true),
+        ]));
+        assert!(app.library_choice.is_none());
+        let _ = app.update(discovered(vec![
+            library("group:42", false),
+            library("group:43", true),
+        ]));
+        assert_eq!(app.library_choice.as_deref(), Some("group:43"));
+        let _ = app.update(discovered(vec![
+            library("group:42", true),
+            library("group:43", true),
+        ]));
+        assert_eq!(app.library_choice.as_deref(), Some("group:43"));
+        let _ = app.update(discovered(vec![
+            library("group:42", true),
+            library("group:43", false),
+            library("personal", true),
+        ]));
+        assert!(app.library_choice.is_none());
+    }
+
+    #[test]
+    fn reviewing_a_bundle_preserves_manual_routes_and_waits_for_approval() {
+        let jar = PathBuf::from("/fixture/target/mnemosyne.jar");
+        let mut app = App {
+            page: Page::Setup,
+            environment: Some(environment::Report {
+                findings: Vec::new(),
+                jars: vec![jar.clone()],
+            }),
+            ..App::default()
+        };
+        let inherited_routes = backend::library_routes_configured(&app.config);
+        let _ = app.update(Message::Ui(Ui::ReviewJar(jar.clone())));
+        let expected = if inherited_routes { "" } else { "auto" };
+        assert_eq!(app.draft.groups, expected);
+        assert_eq!(app.draft.user, expected);
+        assert!(app.config.jar.is_empty() && app.config.user.is_empty());
+        assert!(app.saving.is_none());
+        app.page = Page::Setup;
+        app.draft.groups = "42".into();
+        app.draft.user.clear();
+        let _ = app.update(Message::Ui(Ui::ReviewJar(jar)));
+        assert_eq!(app.draft.groups, "42");
+        assert!(app.draft.user.is_empty());
+    }
+
+    #[test]
+    fn missing_jar_opens_setup_and_recovery_clears_only_the_resolved_error() {
+        let mut app = App::default();
+        app.config.groups = "42".into();
+        let _ = app.update(Message::Started(Err(Problem::JarMissing)));
+        let _ = app.update(Message::Ui(Ui::StartStop));
+        assert_eq!(app.page, Page::Setup);
+        assert!(app.activity.is_none());
+        let _ = app.update(Message::Probed(true));
+        assert!(!app.needs_setup());
+        assert!(app.problem.is_none());
+        app.problem = Some(Problem::CredentialsUnavailable);
+        let _ = app.update(Message::Probed(true));
+        assert_eq!(app.problem, Some(Problem::CredentialsUnavailable));
+        let _ = app.update(Message::KeyringChanged(keyring::Change::Store, Ok(())));
+        assert!(app.problem.is_none());
     }
 
     #[test]
