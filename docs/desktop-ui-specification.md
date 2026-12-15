@@ -2,7 +2,7 @@
 
 MNEMOSYNE uses a compositor-managed window with a compact toolbar, sidebar, scrollable workspace and bottom status bar. The three themes share this structure, layout measurements, keyboard commands, actions and data. Controls use small corner radii and visible text states.
 
-| Area | Development branch behavior |
+| Area | Behavior in v0.1.2 |
 | --- | --- |
 | Toolbar | Open Setup when configuration is missing, start, cancel or stop an owned Java session, check Zotero, and open settings |
 | Sidebar | Workspace, Maintenance and System sections with original line icons and a selected row |
@@ -33,7 +33,7 @@ Actual application captures for all three palettes are collected in the [design 
 
 Resize events select a breakpoint using logical dimensions. The content and navigation have independent vertical scroll areas. Opening a different screen returns the workspace to the top. Tab and Shift+Tab bring a focused input or button into view in its own scroll area, including the sidebar. Single-line text fields keep horizontal caret scrolling for long paths. The compositor owns decorations and tiling. The desktop requests a minimum window size of 520 × 400 logical pixels.
 
-The [native UI review](desktop-ui-review.md) covers the development branch.
+The [native UI review](desktop-ui-review.md) covers the v0.1.2 test build.
 
 ### v0.1.1 verification matrix
 

@@ -14,7 +14,7 @@ The source of truth is `desktop/src/theme.rs`. The Nivoryth palette preserves th
 
 All three palettes use the same native renderer and widget tree. Theme updates redraw on demand.
 
-See the [native UI review](desktop-ui-review.md) for before-and-after captures on the development branch.
+See the [native UI review](desktop-ui-review.md) for before-and-after captures from the v0.1.2 test build.
 
 ## v0.1.1 application captures
 

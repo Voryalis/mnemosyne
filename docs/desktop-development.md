@@ -7,25 +7,23 @@ sudo pacman -S --needed rustup jdk21-openjdk maven python fontconfig ttf-dejavu 
 rustup toolchain install stable --profile minimal --component rustfmt --component clippy
 ```
 
-The v0.1.1 desktop preview is published. For a prebuilt Linux x86_64 archive see the [release page](https://github.com/Voryalis/mnemosyne/releases/tag/v0.1.1) and its included INSTALL.md. To build the exact released source, run the following in Fish from a clean development checkout; do not switch the separately deployed MCP checkout.
+Download the [v0.1.2 Linux x86_64 archive](https://github.com/Voryalis/mnemosyne/releases/tag/v0.1.2) and follow its INSTALL.md. To build the exact release from source, run these Fish commands in a clean development checkout. Use a separate directory for any deployed MCP server.
 
 ```fish
 set -gx JAVA_HOME /usr/lib/jvm/java-21-openjdk
 fish_add_path "$JAVA_HOME/bin"
 
-git fetch origin
-and git switch --detach v0.1.1
-and begin
-    test -s target/mnemosyne.jar; or mvn verify
-end
+git fetch origin --tags
+and git switch --detach v0.1.2
+and mvn --batch-mode clean verify
 and python3 -B desktop/tools/build-full-redraw.py --release --launch
 ```
 
 The recommended Hyprland build uses the isolated full-redraw Tiny Skia workaround (Python 3.11+). The stock renderer reproduced black/white background corruption on Hyprland 0.57.2 at scale 1; the full-redraw build did not reproduce it in the paired workstation benchmark. See [measurements](performance.md#workstation-results--8-december-2026). The builder selects stable Rust explicitly and retains the original registry sources and lockfile. Relaunch the corrected build using `./target/release/mnemosyne-desktop --display-backend wayland` from the checkout. The release builder places the corrected executable in the standard release directory. For comparisons use `cargo build --workspace --release --locked --target-dir target/stock`; plain Cargo does not include the workaround and must not overwrite the release executable.
 
-## First launch on the development branch
+## First launch on Linux
 
-The published v0.1.1 archive has its own INSTALL.md. On the development branch, a release binary under `target/release` finds `target/mnemosyne.jar` relative to the executable from any launch directory.
+In v0.1.2, a release binary under `target/release` finds `target/mnemosyne.jar` relative to the executable from any launch directory.
 
 1. Choose **Set up Zotero**. Verify the absolute path under **Local backend**. On a fresh profile choose **Review path and automatic discovery**. If library IDs are already configured, choose **Review this path**.
 2. In Settings, keep `auto` to discover personal and group libraries with a key, or specify the IDs you want. Enter a proxy only if needed. Choose **Save settings**, then **Setup**.
