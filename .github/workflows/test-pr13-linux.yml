@@ -1,0 +1,163 @@
+name: Test the Mnemosyne PR 13 desktop and compare it with v0.1.2
+on:
+  push:
+    branches: ['test/pr13-linux-cc9340f']
+permissions:
+  contents: read
+  actions: read
+env:
+  SOURCE_REV: cc9340f0a0aac96c877eeb6191a06264804de721
+  BASELINE: mnemosyne-0.1.2-linux-x86_64
+  PREVIEW: mnemosyne-pr13-linux-x86_64
+jobs:
+  preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      archive_id: ${{ steps.upload.outputs.artifact-id }}
+      checksum: ${{ steps.package.outputs.checksum }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.SOURCE_REV }}
+          path: source
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: f39446291dddf73f4a287c44fc103bbe118c5c52
+          path: instruments
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Build exact PR code with the released backend
+        working-directory: source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_REV"
+          git diff --exit-code 2e33485dd633576a23a50b4b924afc7a97cd0b65 HEAD -- src scripts tests pom.xml
+          curl -fsSL --retry 4 "https://github.com/$GITHUB_REPOSITORY/releases/download/v0.1.2/$BASELINE.tar.gz" -o "$RUNNER_TEMP/base.tar.gz"
+          echo "1db067c615bf23399240761bc2ec66e6abc3cf41043e47015be750e665953caa  $RUNNER_TEMP/base.tar.gz" | sha256sum -c
+          mkdir -p target
+          tar -xOzf "$RUNNER_TEMP/base.tar.gz" "$BASELINE/target/mnemosyne.jar" > target/mnemosyne.jar
+          echo "5cb3d875b9b6c2cbf5c9453e194ec786ccaf9a2be7216a633d5e22bb3625bcf8  target/mnemosyne.jar" | sha256sum -c
+          rustup update stable --no-self-update
+          export MNEMOSYNE_TEST_BACKEND_JAR="$PWD/target/mnemosyne.jar"
+          python3 -B desktop/tools/build-full-redraw.py --release --test
+      - name: Exercise eight document formats through the packaged Java handlers and Rust reader
+        run: |
+          set -euo pipefail
+          export MNEMOSYNE_TEST_BACKEND_JAR="$PWD/source/target/mnemosyne.jar" QATEST="$PWD/qa/reader" CARGO_TARGET_DIR="$PWD/source/target"
+          mkdir -p probe "$QATEST/classes"
+          javac -proc:none -cp "$MNEMOSYNE_TEST_BACKEND_JAR" -d "$QATEST/classes" "$QATEST/Bridge.java"
+          git -C source archive --format=tar HEAD Cargo.toml Cargo.lock desktop | tar -xf - -C probe
+          cat "$QATEST/reader_contract.rs" >> probe/desktop/src/backend.rs
+          cd probe
+          cargo +stable test --offline --locked --workspace backend::document_bridge::documents_from_released_jar -- --exact --nocapture | tee "$RUNNER_TEMP/contract.log"
+          grep -q 'test result: ok. 1 passed' "$RUNNER_TEMP/contract.log"
+      - name: Assemble a separate portable preview and verify its launcher
+        id: package
+        run: |
+          set -euo pipefail
+          mkdir -p "$PREVIEW/target/release"
+          install -m755 source/target/release/mnemosyne-desktop "$PREVIEW/target/release/"
+          install -m644 source/target/mnemosyne.jar "$PREVIEW/target/"
+          install -m644 source/LICENSE qa/reader/START.md instruments/desktop/preview/performance.py "$PREVIEW/"
+          sed 's@mnemosyne-preview/ce5be46@mnemosyne-preview/cc9340f@g' instruments/desktop/preview/test.sh > "$PREVIEW/test.sh"
+          grep -q 'mnemosyne-preview/cc9340f' "$PREVIEW/test.sh"
+          chmod 755 "$PREVIEW/test.sh"
+          printf '%s\n' "$SOURCE_REV" > "$PREVIEW/SOURCE"
+          (
+            cd "$PREVIEW"
+            sha256sum SOURCE LICENSE START.md performance.py test.sh target/release/mnemosyne-desktop target/mnemosyne.jar > SHA256SUMS
+            ./test.sh --launch --help
+            sha256sum target/release/mnemosyne-desktop
+            objdump -T target/release/mnemosyne-desktop | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1
+          )
+          tar -czf "$PREVIEW.tar.gz" "$PREVIEW"
+          mkdir unpacked
+          tar -xzf "$PREVIEW.tar.gz" -C unpacked
+          (cd "unpacked/$PREVIEW" && sha256sum -c SHA256SUMS && ./test.sh --launch --help)
+          sha256sum "$PREVIEW.tar.gz"
+          echo "checksum=$(sha256sum "$PREVIEW.tar.gz" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        id: upload
+        with:
+          path: mnemosyne-pr13-linux-x86_64.tar.gz
+          archive: false
+          retention-days: 30
+          if-no-files-found: error
+  compare:
+    needs: preview
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        display: [x11, sway]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: f39446291dddf73f4a287c44fc103bbe118c5c52
+          path: instruments
+          persist-credentials: false
+      - name: Fetch both downloadable archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCHIVE_ID: ${{ needs.preview.outputs.archive_id }}
+          CHECKSUM: ${{ needs.preview.outputs.checksum }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARCHIVE_ID/zip" > "$PREVIEW.tar.gz"
+          echo "$CHECKSUM  $PREVIEW.tar.gz" | sha256sum -c
+          curl -fsSL --retry 4 "https://github.com/$GITHUB_REPOSITORY/releases/download/v0.1.2/$BASELINE.tar.gz" -o "$BASELINE.tar.gz"
+          echo "1db067c615bf23399240761bc2ec66e6abc3cf41043e47015be750e665953caa  $BASELINE.tar.gz" | sha256sum -c
+          for package in "$PREVIEW" "$BASELINE"; do
+            tar -xzf "$package.tar.gz"
+            (cd "$package" && sha256sum --quiet -c SHA256SUMS)
+          done
+          test "$(cat "$PREVIEW/SOURCE")" = "$SOURCE_REV"
+          test "$(cat "$BASELINE/SOURCE")" = 2e33485dd633576a23a50b4b924afc7a97cd0b65
+          cmp "$PREVIEW/target/mnemosyne.jar" "$BASELINE/target/mnemosyne.jar"
+      - name: Compare both executables on one display with fresh profiles
+        env:
+          MODE: ${{ matrix.display }}
+          PYTHONPATH: instruments/desktop/preview
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends xvfb xdotool sway fonts-dejavu-core libxkbcommon-x11-0
+          python3 -Bu - <<'PY'
+          import json, os, statistics, tempfile
+          from pathlib import Path
+          from compare import BINARY, digest, display, isolated_environment, launch, sway_display
+          mode = os.environ["MODE"]
+          paths = {k:Path(os.environ[k]).resolve() / BINARY for k in ("BASELINE","PREVIEW")}
+          order = list(paths) if mode == "x11" else list(paths)[::-1]
+          records = {}
+          with tempfile.TemporaryDirectory() as t:
+              root = Path(t)
+              env = dict(isolated_environment(root), XDG_RUNTIME_DIR=t, WINIT_X11_SCALE_FACTOR="1")
+              server = display(env, width=1440, height=960) if mode == "x11" else sway_display(root, env)
+              with server as live:
+                  for k in order:
+                      print("FIRST_MAP",mode,k,launch(paths[k],mode,live,root,False))
+                  for k in reversed(order):
+                      entry = launch(paths[k],mode,live,root,True)
+                      entry.update(sha256=digest(paths[k]),repeats_ms=[])
+                      records[k]=entry
+                  for i in range(5):
+                      for k in order if i%2 else order[::-1]:
+                          records[k]["repeats_ms"].append(launch(paths[k],mode,live,root,False))
+          for k,entry in records.items():
+              entry["warm_median_ms"] = statistics.median(entry["repeats_ms"])
+              print("PAIR",k,json.dumps(entry))
+              assert entry["size"]==[1060,702]
+              idle=entry["idle"]
+              assert idle["seconds"]>=20 and idle["rss_kib"]*1024 <= 80_000_000 and idle["cpu_pct"] <= 1
+          PY
