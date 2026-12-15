@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise failed and successful backend approval on an isolated Xvfb display."""
+"""Exercise first launch and backend approval on an isolated Xvfb display."""
 
 import argparse
 import json
@@ -81,21 +81,72 @@ def exercise(binary):
                     text=True, timeout=5, check=check,
                 ).stdout.strip()
 
+            def focus_window(window_id):
+                xdotool("windowraise", window_id, "windowfocus", window_id)
+                time.sleep(0.12)
+
+            def key(shortcut):
+                xdotool("key", "--clearmodifiers", shortcut)
+                time.sleep(0.12)
+
+            # Match the Linux archive layout. A second JAR in the launch directory
+            # must neither start implicitly nor outrank the one in the archive.
+            bundle = root / "Linux preview" / "target"
+            executable = bundle / "release" / binary.name
+            executable.parent.mkdir(parents=True)
+            shutil.copy2(binary, executable)
+            bundled = bundle / "mnemosyne.jar"
+            bundled.touch()
+            cwd = root / "unrelated"
+            (cwd / "target").mkdir(parents=True)
+            (cwd / "target" / "mnemosyne.jar").touch()
+            unexpected = cwd / "target" / "starts.log"
+            for profile, routes, review_y in [
+                ("fresh", {}, "228"),
+                ("inherited", {"ZOTERO_GROUP_IDS": "42"}, "212"),
+            ]:
+                first_env = dict(env, XDG_CONFIG_HOME=str(root / profile), **routes)
+                profile_settings = root / profile / "mnemosyne-desktop" / "settings.json"
+                launches = bundle / "starts.log"
+                launches.unlink(missing_ok=True)
+                with process([executable, "--display-backend", "x11"], env=first_env, cwd=cwd) as app:
+                    target = visible_window(app.pid, first_env)
+                    xdotool("windowsize", target, "640", "720")
+                    focus_window(target)
+                    key("alt+b")
+                    # Setup waits for system probes with a two-second timeout.
+                    time.sleep(2.5)
+                    if unexpected.exists() or launches.exists():
+                        raise AssertionError("A discovered JAR started before approval")
+                    # The automatic-discovery explanation takes one extra line.
+                    xdotool("mousemove", "--window", target, "130", review_y, "click", "1")
+                    time.sleep(0.2)
+                    if profile_settings.exists():
+                        raise AssertionError("Review alone saved the backend")
+                    xdotool("mousemove", "--window", target, "130", "285", "click", "1")
+                    key("Return")
+                    until(profile_settings.exists, f"{profile} backend approval")
+                    saved = json.loads(profile_settings.read_text())
+                    expected = "" if routes else "auto"
+                    if saved["jar"] != str(bundled) or (saved["user"], saved["groups"]) != (expected, expected):
+                        raise AssertionError(f"Incorrect path or routes for {profile} profile")
+                    time.sleep(0.25)
+                    key("alt+b")
+                    until(launches.exists, "the approved bundled backend to start")
+                    if unexpected.exists() or launches.read_text().splitlines() != [str(bundled)]:
+                        raise AssertionError("The wrong backend started after approval")
+                    key("alt+b")
+                    until(launches.with_suffix(".stopped").exists, "the bundled backend to stop")
+                    launches.with_suffix(".stopped").unlink()
+                    print(f"Bundled JAR required approval and preserved {profile} routes.")
+
             command = [binary, "--display-backend", "x11"]
             with process(command, env=env) as desktop, process(command, env=env) as peer:
                 target = visible_window(desktop.pid, env)
                 peer_target = visible_window(peer.pid, env)
                 xdotool("windowsize", target, "640", "720")
 
-                def focus_window(window_id):
-                    xdotool("windowraise", window_id, "windowfocus", window_id)
-                    time.sleep(0.12)
-
                 focus_window(target)
-
-                def key(shortcut):
-                    xdotool("key", "--clearmodifiers", shortcut)
-                    time.sleep(0.12)
 
                 def focus_jar():
                     # The narrow Settings layout stacks the JAR field below Appearance.

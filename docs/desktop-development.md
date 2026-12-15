@@ -23,7 +23,15 @@ and python3 -B desktop/tools/build-full-redraw.py --release --launch
 
 The recommended Hyprland build uses the isolated full-redraw Tiny Skia workaround (Python 3.11+). The stock renderer reproduced black/white background corruption on Hyprland 0.57.2 at scale 1; the full-redraw build did not reproduce it in the paired workstation benchmark. See [measurements](performance.md#workstation-results--8-december-2026). The builder selects stable Rust explicitly and retains the original registry sources and lockfile. Relaunch the corrected build using `./target/release/mnemosyne-desktop --display-backend wayland` from the checkout. The release builder places the corrected executable in the standard release directory. For comparisons use `cargo build --workspace --release --locked --target-dir target/stock`; plain Cargo does not include the workaround and must not overwrite the release executable.
 
-Launch from the checkout to find the default Maven JAR. In **Environment setup**, review a candidate path and save it in Settings, or enter an approved absolute path directly. Prepare automatic personal and group routes from Setup or enter specific IDs. Configure an approved proxy in Settings where required.
+## First launch on the development branch
+
+The published v0.1.1 archive has its own INSTALL.md. On the development branch, a release binary under `target/release` finds `target/mnemosyne.jar` relative to the executable from any launch directory.
+
+1. Choose **Set up Zotero**. Verify the absolute path under **Local backend**. On a fresh profile choose **Review path and automatic discovery**. If library IDs are already configured, choose **Review this path**.
+2. In Settings, keep `auto` to discover personal and group libraries with a key, or specify the IDs you want. Enter a proxy only if needed. Choose **Save settings**, then **Setup**.
+3. Configure the key for automatic discovery or private reads. Start the backend and check Zotero before opening Libraries. A single readable library is selected automatically.
+
+Saved paths continue to work. A profile relying only on the launch directory now needs one explicit path approval. If the bundle moves, review the new location and save it. A missing JAR can be checked again with **Rescan** after it is restored.
 
 For private reads, start and unlock Linux Secret Service, such as GNOME Keyring on Hyprland. Create or review a Zotero API key, enter it in the masked field, and explicitly save it. The same action replaces the desktop entry. Remove stored key requires a second confirmation. Use **Start backend**, then **Check Zotero**, then **Open libraries**. Restart the owned session after changing credentials or backend settings. [Zotero key management](https://www.zotero.org/settings/keys)
 
@@ -45,7 +53,7 @@ python3 -B desktop/tools/build-full-redraw.py --release --test
 
 Use a virtual environment for Python. The optional Rust environment variable checks the built Java backend's MCP handshake, read-only tool metadata, and discovery failure handling in an isolated process environment. The check uses a synthetic library ID, an empty credential environment, and an unreachable loopback proxy. The remaining Rust fixtures use generated local files and shell processes.
 
-On Linux, use the following smoke test after building the release binary. Install Xvfb and xdotool first. The script starts its own X11 display, writes a temporary profile, and uses a synthetic MCP subprocess. It checks that a rejected settings write keeps the previously approved JAR, that Alt+B leaves the focused path unchanged, and that a successful save activates the new path for the next start. Two windows sharing the profile verify that theme and backend saves preserve each other's changes. The test also exercises reverse Tab and Space to save from a 520 × 400 window.
+On Linux, use the following smoke test after building the release binary. Install Xvfb and xdotool first. The script starts its own X11 display, writes a temporary profile, and uses a synthetic MCP subprocess. It launches a copy of the binary outside the bundle with a competing JAR in the working directory. Fresh and inherited library settings exercise initial approval. It also checks that a rejected settings write keeps the previously approved JAR, that Alt+B leaves the focused path unchanged, and that a successful save activates the new path for the next start. Two windows sharing the profile verify that theme and backend saves preserve each other's changes. The test also exercises reverse Tab and Space to save from a 520 × 400 window.
 
 ```fish
 python3 -B desktop/tools/check-settings-approval-x11.py ./target/release/mnemosyne-desktop

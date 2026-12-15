@@ -44,11 +44,7 @@ pub fn view(app: &App) -> Element<'_, Ui> {
             heading("MNEMOSYNE", 16),
             iced::widget::Space::new().width(Fill),
             action(
-                if narrow {
-                    "Check Zotero"
-                } else {
-                    "Check connection"
-                },
+                "Check Zotero",
                 t,
                 (app.client.is_some() && app.activity.is_none()).then_some(Ui::Discover)
             ),
@@ -126,6 +122,11 @@ fn action(label: &str, t: Tokens, on_press: Option<Ui>) -> Element<'_, Ui> {
     focus_button::wrap(action_button(label, t), on_press, t.accent)
 }
 
+fn primary_action(label: &str, t: Tokens, on_press: Option<Ui>) -> Element<'_, Ui> {
+    let button = action_button(label, t).style(move |_, status| t.button(status, true, false));
+    focus_button::wrap(button, on_press, t.selected_text)
+}
+
 fn action_button(label: &str, t: Tokens) -> Button<'_, Ui> {
     button(
         text(label)
@@ -184,8 +185,13 @@ fn sidebar(app: &App, t: Tokens, layout: Layout) -> Element<'_, Ui> {
             .spacing(8)
             .align_y(Alignment::Center);
             if !icons_only {
+                let label = match page {
+                    Page::Backup => "Backups",
+                    Page::Setup => "Setup",
+                    _ => page.title(),
+                };
                 content = content.push(
-                    text(page.title())
+                    text(label)
                         .size(theme::TEXT)
                         .wrapping(iced::widget::text::Wrapping::None),
                 );
@@ -351,44 +357,51 @@ fn overview(app: &App, t: Tokens) -> Element<'_, Ui> {
     let setup = Some(Ui::Navigate(Page::Setup));
     let (explanation, primary, secondary) = if app.libraries.iter().any(|library| library.read) {
         (
-            "Open Libraries to browse Zotero records.",
-            action("Open libraries", t, Some(Ui::Navigate(Page::Libraries))),
+            "Browse collections and references, or press Ctrl+F to search.",
+            primary_action("Open libraries", t, Some(Ui::Navigate(Page::Libraries))),
             action(
-                "Check connection",
+                "Check Zotero",
                 t,
                 app.activity.is_none().then_some(Ui::Discover),
             ),
         )
     } else if app.client.is_some() {
         (
-            "Check the Zotero connection to refresh library names and permissions.",
-            action(
-                "Check connection",
+            if app.discovery == Some(true) {
+                "Check that your Zotero key has read access to a personal or group library."
+            } else {
+                "Check Zotero to load library names and permissions."
+            },
+            primary_action(
+                "Check Zotero",
                 t,
                 app.activity.is_none().then_some(Ui::Discover),
             ),
-            action("Environment setup", t, setup),
+            action("Setup", t, setup),
         )
-    } else if app.jar_present == Some(true) && backend::library_routes_configured(&app.config) {
+    } else if app.needs_setup() {
         (
-            "Start a private local MCP session, then check Zotero to load readable libraries.",
-            action(backend_action(app), t, backend_control(app)),
-            action("Environment setup", t, setup),
+            "Choose a local backend and set up read access to your Zotero libraries.",
+            primary_action("Set up Zotero", t, setup),
+            action("Manual settings", t, Some(Ui::Navigate(Page::Settings))),
         )
     } else {
         (
-            "Review your environment, approve a backend path, and configure Zotero library access.",
-            action("Environment setup", t, setup),
-            action("Manual settings", t, Some(Ui::Navigate(Page::Settings))),
+            "Start a local read-only session, then check Zotero.",
+            primary_action(backend_action(app), t, backend_control(app)),
+            action("Setup", t, setup),
         )
     };
+    let (message, color) = match app.problem {
+        Some(problem) => (problem.description(), t.error),
+        None => (explanation, t.secondary),
+    };
     column![
-        panel("Workspace status", info, t),
         panel(
-            "Connection setup",
+            "Zotero workspace",
             container(
                 column![
-                    text(explanation).size(theme::TEXT).color(t.secondary),
+                    text(message).size(theme::TEXT).color(color),
                     row![primary, secondary].spacing(8).wrap(),
                 ]
                 .spacing(12)
@@ -396,8 +409,9 @@ fn overview(app: &App, t: Tokens) -> Element<'_, Ui> {
             .padding(12),
             t
         ),
+        panel("Workspace status", info, t),
     ]
-    .spacing(15)
+    .spacing(12)
     .into()
 }
 
@@ -534,7 +548,7 @@ fn connections(app: &App, t: Tokens) -> Element<'_, Ui> {
                     .push(action("Check JAR", t, (!app.probing).then_some(Ui::Probe)))
                     .push(action(backend_action(app), t, backend_control(app)))
                     .push(action(
-                        "Check connection",
+                        "Check Zotero",
                         t,
                         (app.activity.is_none() && app.client.is_some()).then_some(Ui::Discover)
                     ))
@@ -709,9 +723,17 @@ fn settings(app: &App, t: Tokens, layout: Layout) -> Element<'_, Ui> {
     );
     let mut details = column![
         inputs,
-        text("Credentials use the launch environment or Linux Secret Service. Backend changes take effect on the next start.").size(theme::SMALL).color(t.secondary),
-        action("Save settings", t, Some(Ui::Save)),
-    ].spacing(12);
+        text("Save to approve the backend for the next session. Manage your Zotero key in Setup.")
+            .size(theme::SMALL)
+            .color(t.secondary),
+        row![
+            action("Setup", t, Some(Ui::Navigate(Page::Setup))),
+            primary_action("Save settings", t, Some(Ui::Save)),
+        ]
+        .spacing(8)
+        .wrap(),
+    ]
+    .spacing(12);
     if let Some(note) = app.settings_message {
         details = details.push(text(note).size(theme::SMALL).color(t.secondary));
     }
@@ -724,6 +746,9 @@ fn settings(app: &App, t: Tokens, layout: Layout) -> Element<'_, Ui> {
 }
 
 fn backend_control(app: &App) -> Option<Ui> {
+    if app.needs_setup() && app.page == Page::Setup {
+        return None;
+    }
     (!app.closing
         && (app.cancel.is_some()
             || (app.activity.is_none() && (app.client.is_some() || app.can_start()))))
@@ -736,6 +761,7 @@ fn backend_action(app: &App) -> &'static str {
         (Some(Activity::Stopping), _) => "Stopping…",
         (Some(Activity::Discovering | Activity::Reading), _) => "Cancel and stop",
         (_, true) => "Stop backend",
+        _ if app.needs_setup() => "Set up Zotero",
         _ => "Start backend",
     }
 }
@@ -803,7 +829,7 @@ fn environment_setup(app: &App, t: Tokens) -> Element<'_, Ui> {
     let notice = if app.environment_scanning {
         "Checking standard installation locations and registered runtimes…"
     } else {
-        "Review the local environment, then use Settings to choose a backend and Connections to verify it."
+        "Check installed software and connection settings on this computer."
     };
     let actions = container(
         row![
@@ -812,27 +838,7 @@ fn environment_setup(app: &App, t: Tokens) -> Element<'_, Ui> {
                 t,
                 (!app.environment_scanning).then_some(Ui::ScanEnvironment)
             ),
-            action(
-                "Prepare automatic library routes",
-                t,
-                Some(Ui::PrepareAutomaticRoutes)
-            ),
-            action("Manual settings", t, Some(Ui::Navigate(Page::Settings))),
             action("Connections", t, Some(Ui::Navigate(Page::Connections))),
-            action(backend_action(app), t, backend_control(app)),
-            action(
-                "Check Zotero",
-                t,
-                (app.client.is_some() && app.activity.is_none()).then_some(Ui::Discover)
-            ),
-            action(
-                "Open libraries",
-                t,
-                app.libraries
-                    .iter()
-                    .any(|library| library.read)
-                    .then_some(Ui::Navigate(Page::Libraries))
-            ),
         ]
         .spacing(7)
         .wrap(),
@@ -903,12 +909,20 @@ fn environment_setup(app: &App, t: Tokens) -> Element<'_, Ui> {
         false,
         t,
     ));
-    let mut candidates = column![
-        text("Review a candidate and save it in Settings before starting the backend.")
-            .size(theme::TEXT)
-            .color(t.secondary)
-    ]
-    .spacing(8);
+    let automatic = app.offer_automatic_routes();
+    let review_label = if automatic {
+        "Review path and automatic discovery"
+    } else {
+        "Review this path"
+    };
+    let guidance = if app.environment_scanning {
+        "Looking for the local backend…"
+    } else if automatic {
+        "Review a JAR and save it in Settings. Automatic discovery uses your Zotero key to find personal and group libraries."
+    } else {
+        "Review and save a path in Settings to use it for the next session."
+    };
+    let mut candidates = column![text(guidance).size(theme::TEXT).color(t.secondary)].spacing(8);
     if let Some(report) = &app.environment {
         for jar in &report.jars {
             candidates = candidates.push(
@@ -917,7 +931,11 @@ fn environment_setup(app: &App, t: Tokens) -> Element<'_, Ui> {
                         .size(theme::TEXT)
                         .width(Fill)
                         .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
-                    action("Review this path", t, Some(Ui::ReviewJar(jar.clone()))),
+                    action(
+                        review_label,
+                        t,
+                        jar.to_str().map(|_| Ui::ReviewJar(jar.clone()))
+                    ),
                 ]
                 .spacing(4),
             );
@@ -927,8 +945,20 @@ fn environment_setup(app: &App, t: Tokens) -> Element<'_, Ui> {
                 .push(text("Use Settings to enter an approved JAR path.").size(theme::SMALL));
         }
     }
+    candidates = candidates.push(
+        row![
+            action("Manual settings", t, Some(Ui::Navigate(Page::Settings))),
+            action(
+                "Use automatic discovery",
+                t,
+                Some(Ui::PrepareAutomaticRoutes)
+            ),
+        ]
+        .spacing(8)
+        .wrap(),
+    );
     let mut credential = column![
-        text("An inherited ZOTERO_API_KEY takes precedence. The desktop uses its own Secret Service entry on the next backend start.")
+        text("Save a read-scoped key in Linux Secret Service. A launch-time ZOTERO_API_KEY takes priority.")
             .size(theme::TEXT).color(t.secondary),
         text(crate::keyring::ZOTERO_KEYS).size(theme::SMALL).color(t.accent),
         text_input("Zotero API key", &app.key_input).secure(true).size(theme::TEXT)
@@ -949,11 +979,27 @@ fn environment_setup(app: &App, t: Tokens) -> Element<'_, Ui> {
             t.error
         }));
     }
-    column![
-        panel("Backend candidates", container(candidates).padding(11), t),
-        panel("Zotero authorization", container(credential).padding(11), t),
-        panel("Local environment", results, t),
-    ]
-    .spacing(12)
-    .into()
+    let mut setup = Column::new().spacing(12);
+    if let Some(problem) = app.problem {
+        setup = setup.push(text(problem.description()).size(theme::TEXT).color(t.error));
+    }
+    if !app.needs_setup() {
+        let next = if app.libraries.iter().any(|library| library.read) {
+            primary_action("Open libraries", t, Some(Ui::Navigate(Page::Libraries)))
+        } else if app.client.is_some() {
+            primary_action("Check Zotero", t, Some(Ui::Discover))
+        } else {
+            primary_action(backend_action(app), t, backend_control(app))
+        };
+        setup = setup.push(next);
+    }
+    setup
+        .push(panel("Local backend", container(candidates).padding(12), t))
+        .push(panel(
+            "Zotero authorization",
+            container(credential).padding(12),
+            t,
+        ))
+        .push(panel("Local environment", results, t))
+        .into()
 }

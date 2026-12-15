@@ -1,36 +1,36 @@
-# Native desktop UI/UX review
+# Native desktop UI review
 
-Status: source audit and initial polish, not a validated redesign. Baseline: v0.1.1 and draft commit `5c38053`.
+The draft shortens first launch and keeps the selected library identifiable in narrow windows. The comparison uses the v0.1.1 tag and the current branch. Both display 0.1.1 in the status bar until the release version changes.
 
-Method adapted from [Unslop](https://github.com/heydamir/unslop/tree/main/skills/unslop) by Damir Sokolovsky ([@heydamir](https://x.com/heydamir)), CC BY 4.0. Reviewed the skill, signs, tokens, visual guidance and written reference descriptions. Applied to native Rust/Iced rather than its usual web stack. The actual native screen and reference images were not rendered or inspected in this session.
+## Finding a reference
 
-## Direction
+The released picker displayed only the library alias. An early draft added names but pushed group IDs out of view when a name was long. The picker now measures each label, reserves space for the ID and shows the full selected name underneath when needed. This keeps groups with the same name distinguishable.
 
-- Product: a Zotero research workbench for finding, reading and citing records, with reviewed library maintenance on the roadmap.
-- Character: quiet, exact, scholarly.
-- World: a research library's catalog, index cards and marginal annotations.
-- Moments: the bibliographic title and its authors/source metadata; the selected library or collection.
-- Signature: readable library names paired with stable aliases, with a similarly consistent source identity in reference views.
+| v0.1.1 | Draft |
+| --- | --- |
+| ![Research with alias-only picker and Search below the query](screenshots/research-v0.1.1.png) | ![Research with a visible group ID and pagination above the results](screenshots/research-draft.png) |
 
-## Audit and ordered passes
+Both views show the same synthetic transport query at 640 × 720 in Nivoryth. Search sits beside the field. Page controls appear above and below lists so the next page is accessible from either end. A reference has a single Back action.
 
-| Pass | Source finding | Initial change / decision |
-| --- | --- | --- |
-| Spacing | 29px controls, irregular 5/7/11/13px gaps, compressed navigation and result rows (`theme.rs`, `view.rs`, `research_view.rs`) | Navigation rows 32 logical px; 4/8/12/16 spacing in navigation and research rows. Preserve the existing narrow settings geometry as far as possible because the X11 approval fixture uses a fixed coordinate. |
-| Color | Toolbar gradients and accent on every navigation icon; Nivoryth uses an ink-blue ramp | Flat sidebar-colored toolbar, secondary ink on inactive navigation. Retain all three palettes and selected-state colors as the existing identity; reassess ramp neutrality on a real screen. |
-| Icons | Existing custom consistent line set; navigation icons 15px | Keep custom mark and line icons; 16px navigation size and consistent label gap. |
-| Copy | All-cap sidebar group labels; aliases shown as choice labels in v0.1.1 | Sentence-case group labels; keep the prior draft's name-plus-alias selector. |
-| Type | Existing 12/13px body and 25px headings | 24px page title, 16px wordmark, 14px reference result titles. Keep existing bundled font and compact settings until rendered checks. |
-| Layout | Wide sidebar only 213px; same research controls before long results | 240px wide sidebar, 176px medium/expanded narrow; retain collapsed 48px and existing page order. Prior draft supplies top and bottom result navigation. |
-| Details | 3px control and panel corners; keyboard focus already implemented | Shared 6px control and 8px panel radii; keep focus and semantic state distinctions. Extend palette and flat-toolbar tests. |
-| Visuals | No evidence of decorative filler in reviewed shell | No generated images or charts; research records carry the visual emphasis. |
-| Motion | Existing native renderer workaround; no gratuitous animation identified in reviewed view | No added animation or rendering changes. |
+## Starting a session
 
-The reviewed code does not show the heavy generic AI patterns (glows, emoji menus, hype, hero decoration) that would justify a wholesale reskin. Use polish mode now; evaluate deeper workflow redesign with the owner before changing page order or navigation architecture.
+On a fresh profile the first action is **Set up Zotero**. After approval, the action changes to **Start backend**, **Check Zotero** and **Open libraries** as the session progresses. Errors appear near the action that needs attention. Discovery selects the only readable library automatically. When more than one is readable, it keeps a previously selected library only if access is still available.
 
-## Acceptance and gaps
+| v0.1.1 | Draft |
+| --- | --- |
+| ![Overview with status above connection setup](screenshots/overview-v0.1.1.png) | ![Overview with Set up Zotero above status and shorter sidebar labels](screenshots/overview-draft.png) |
 
-- Capture before/after native screenshots in Nivoryth, Aqua Graphite and Obsidian Graphite at 640, 960 and 1280 logical widths. Check clipping, contrast, sidebar and long library names, settings approval and keyboard focus.
-- Walk through launch, backend approval, connection, selecting libraries, searching, reference details and Back/pagination. Record task steps, failures, and owner feedback.
-- Verify native X11 and Wayland, corrected full-redraw build, theme persistence and the existing CPU/RAM baseline. Do not equate palette unit tests or CI with rendered accessibility or workstation acceptance.
-- Review status and unavailable feature discoverability before adding broader navigation or onboarding changes. No backend, credentials, data operations, renderer or release policy changes in this pass.
+These views show the disconnected state at 960 × 720 in Aqua Graphite. At this width the old sidebar clipped “Backups and recovery”. The short labels **Backups** and **Setup** leave the full titles on the pages. The toolbar uses a flat surface. Inactive icons use secondary text color and the selected row retains its accent. See the [design system](design-system.md) for sizing.
+
+## Verification
+
+- Compared Overview and Research at 640, 960 and 1280 logical pixels wide, each 720 high, in Nivoryth, Aqua Graphite and Obsidian Graphite. The images came from the Iced widget tree and Tiny Skia renderer offscreen at 1×. At 520 × 400 the selected ID stayed visible with the sidebar expanded. The collapsed view also showed search focus.
+- Exercised a disposable profile with the Linux archive layout and a second JAR in the launch directory. The bundled path appeared first. Review filled the draft, and only Save settings approved it. A synthetic read-only MCP process supplied libraries and references. The released JAR handshake was tested separately.
+- Exercised collection browsing, reference listing, search, next and previous pages, Details, Back, library switching, theme persistence and session shutdown. Switching libraries cleared the previous results. The offscreen check used button clicks and application messages for text entry, focus and library selection.
+- The [X11 regression script](../desktop/tools/check-settings-approval-x11.py) covers first launch, inherited routes, rejected and successful saves, two windows sharing settings and keyboard activation of Save at minimum size. See [desktop development](desktop-development.md#verification) for the commands.
+
+## Workstation review
+
+The owner reported that the v0.1.1 interface was uncomfortable. Review the revised setup and research flow on CachyOS with Hyprland before changing the navigation structure or publishing a build. Repeat native Wayland and XWayland checks for scaling, scrolling, focus, hover redraw and theme switching. Compare idle CPU and memory against the [workstation baseline](performance.md). Offscreen captures cannot establish compositor behavior or workstation performance.
+
+Review method adapted from [Unslop](https://github.com/heydamir/unslop/tree/main/skills/unslop) by Damir Sokolovsky ([@heydamir](https://x.com/heydamir)), CC BY 4.0, for a native Rust/Iced application.

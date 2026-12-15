@@ -4,65 +4,130 @@ use crate::{
     theme::{self, Tokens},
 };
 use iced::{
-    Alignment, Element, Fill,
-    widget::{Column, Row, column, container, pick_list, row, text, text_input},
+    Alignment, Element, Fill, Shrink,
+    advanced::text::{self as layout_text, Paragraph},
+    widget::{Column, Row, column, container, pick_list, responsive, row, text, text_input},
 };
 
 use super::{action, heading, panel, picker_style};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-struct LibraryOption {
-    alias: String,
-    name: String,
+struct LibraryOption<'a> {
+    alias: &'a str,
+    label: String,
+    full_name: Option<&'a str>,
 }
 
-impl std::fmt::Display for LibraryOption {
+impl std::fmt::Display for LibraryOption<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if self.name.trim().is_empty() || self.name == self.alias {
-            f.write_str(&self.alias)
-        } else {
-            write!(f, "{} ({})", self.name, self.alias)
-        }
+        f.write_str(&self.label)
     }
+}
+
+fn measure(label: &str) -> <iced::Renderer as layout_text::Renderer>::Paragraph {
+    Paragraph::with_text(layout_text::Text {
+        content: label,
+        bounds: iced::Size::INFINITE,
+        size: theme::TEXT.into(),
+        font: iced::Font::DEFAULT,
+        line_height: Default::default(),
+        align_x: Default::default(),
+        align_y: iced::alignment::Vertical::Center,
+        shaping: layout_text::Shaping::Auto,
+        wrapping: layout_text::Wrapping::None,
+    })
+}
+
+impl<'a> LibraryOption<'a> {
+    fn new(name: &'a str, alias: &'a str, width: f32) -> Self {
+        let name = name.trim();
+        let mut option = Self {
+            alias,
+            label: alias.to_owned(),
+            full_name: None,
+        };
+        if name.is_empty() || name == alias {
+            return option;
+        }
+
+        // Iced menu rows have a fixed height. Reserve the alias even for duplicate names.
+        let first_line = name.split_once(['\r', '\n']).map_or(name, |(line, _)| line);
+        let label = format!("{first_line} ({alias})");
+        let line = measure(&label);
+        if first_line == name && line.min_width() <= width {
+            option.label = label;
+        } else {
+            option.full_name = Some(name);
+            let available = width - measure(&format!("… ({alias})")).min_width();
+            if available > 0.0
+                && let Some(hit) = line.hit_test(iced::Point::new(available, 1.0))
+                && let Some(prefix) = first_line.get(..hit.cursor().min(first_line.len()))
+                && !prefix.trim().is_empty()
+            {
+                option.label = format!("{}… ({alias})", prefix.trim_end());
+            }
+        }
+        option
+    }
+}
+
+fn library_picker(app: &App, t: Tokens) -> Element<'_, Ui> {
+    responsive(move |size| {
+        // Leave room for the arrow, padding and the dropdown scrollbar.
+        let label_width = size.width - 48.0;
+        let libraries: Vec<_> = app
+            .libraries
+            .iter()
+            .filter(|library| library.read)
+            .map(|library| LibraryOption::new(&library.name, &library.alias, label_width))
+            .collect();
+        let selected = libraries
+            .iter()
+            .find(|library| Some(library.alias) == app.library_choice.as_deref())
+            .cloned();
+        let full_name = selected.as_ref().and_then(|option| option.full_name);
+        let picker = pick_list(libraries, selected, |library: LibraryOption<'_>| {
+            Ui::SelectLibrary(library.alias.to_owned())
+        })
+        .placeholder("Choose a readable library")
+        .width(Fill)
+        .text_size(theme::TEXT)
+        .text_shaping(layout_text::Shaping::Auto)
+        .padding([6, 8])
+        .style(move |_, status| picker_style(t, status));
+        column![picker]
+            .push(full_name.map(|name| {
+                text(name)
+                    .size(theme::SMALL)
+                    .color(t.secondary)
+                    .width(Fill)
+                    .wrapping(layout_text::Wrapping::WordOrGlyph)
+            }))
+            .spacing(4)
+            .into()
+    })
+    .height(Shrink)
+    .into()
 }
 
 pub(super) fn workspace(app: &App, t: Tokens) -> Element<'_, Ui> {
     let ready = app.client.is_some() && app.activity.is_none();
     let enabled = ready && app.library_choice.is_some();
-    let libraries: Vec<_> = app
-        .libraries
-        .iter()
-        .filter(|library| library.read)
-        .map(|library| LibraryOption {
-            alias: library.alias.clone(),
-            name: library.name.clone(),
-        })
-        .collect();
-    let selected = libraries
-        .iter()
-        .find(|library| Some(&library.alias) == app.library_choice.as_ref())
-        .cloned();
     let mut content = Column::new().spacing(12);
-    if libraries.is_empty() {
-        content = content.push(
-            text("Start the backend and check Zotero to load readable libraries.")
-                .size(theme::TEXT)
-                .color(t.secondary),
-        );
+    if !app.libraries.iter().any(|library| library.read) {
+        let message = if app.discovery == Some(true) {
+            "No readable libraries were found. Check the library permissions for your Zotero key."
+        } else if app.client.is_some() {
+            "Check the Zotero connection to load readable libraries."
+        } else {
+            "Start the backend and check Zotero to load readable libraries."
+        };
+        content = content.push(text(message).size(theme::TEXT).color(t.secondary));
     } else {
-        content = content.push(
-            pick_list(libraries, selected, |library: LibraryOption| {
-                Ui::SelectLibrary(library.alias)
-            })
-            .placeholder("Choose a readable library")
-            .width(Fill)
-            .text_size(theme::TEXT)
-            .padding([6, 8])
-            .style(move |_, status| picker_style(t, status)),
-        );
+        content = content.push(library_picker(app, t));
         content = match app.page {
-            Page::Research => content
-                .push(
+            Page::Research => content.push(
+                row![
                     text_input("Search titles, creators or years", &app.search_input)
                         .id(crate::keyboard_focus::SEARCH_FIELD)
                         .width(Fill)
@@ -71,12 +136,15 @@ pub(super) fn workspace(app: &App, t: Tokens) -> Element<'_, Ui> {
                         .style(move |_, status| t.input(status))
                         .on_input_maybe(ready.then_some(Ui::EditSearch))
                         .on_submit(Ui::Search),
-                )
-                .push(action(
-                    "Search",
-                    t,
-                    (enabled && !app.search_input.trim().is_empty()).then_some(Ui::Search),
-                )),
+                    action(
+                        "Search",
+                        t,
+                        (enabled && !app.search_input.trim().is_empty()).then_some(Ui::Search),
+                    )
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            ),
             Page::Duplicates => content.push(action(
                 "Scan first 100 references",
                 t,
@@ -475,7 +543,10 @@ fn research_result<'a>(
             }
             container(controls.wrap()).padding(8)
         };
-        rows = column![navigation(), rows, navigation()].spacing(2);
+        rows = column![navigation(), rows].spacing(2);
+        if !matches!(reply, Reply::Detail(_)) {
+            rows = rows.push(navigation());
+        }
     }
     panel(title, rows, t)
 }
@@ -541,26 +612,33 @@ mod tests {
 
     #[test]
     fn library_labels_expose_names_and_distinguish_duplicate_names() {
-        let personal = LibraryOption {
-            alias: "personal".into(),
-            name: "Research".into(),
-        };
-        let group = LibraryOption {
-            alias: "group:42".into(),
-            name: "Research".into(),
-        };
+        let personal = LibraryOption::new("Research", "personal", 250.0);
+        let group = LibraryOption::new("Research", "group:42", 250.0);
         assert_eq!(personal.to_string(), "Research (personal)");
         assert_eq!(group.to_string(), "Research (group:42)");
         assert_ne!(personal, group);
     }
 
     #[test]
+    fn long_names_keep_the_route_visible_and_the_full_name_available() {
+        let name = "Transport policy and regional planning ".repeat(5);
+        for alias in ["group:42", "group:43"] {
+            let option = LibraryOption::new(&name, alias, 240.0);
+            assert!(option.label.ends_with(&format!("… ({alias})")));
+            assert!(measure(&option.label).min_width() < 250.0);
+            assert_eq!(option.full_name, Some(name.trim()));
+        }
+        for name in ["Two\nlines", "Two\rlines", "Two\r\nlines"] {
+            let option = LibraryOption::new(name, "personal", 240.0);
+            assert_eq!(option.label, "Two… (personal)");
+            assert_eq!(option.full_name, Some(name));
+        }
+    }
+
+    #[test]
     fn library_labels_fall_back_to_alias() {
         for name in ["", "  ", "personal"] {
-            let option = LibraryOption {
-                alias: "personal".into(),
-                name: name.into(),
-            };
+            let option = LibraryOption::new(name, "personal", 250.0);
             assert_eq!(option.to_string(), "personal");
         }
     }
