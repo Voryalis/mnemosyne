@@ -36,5 +36,5 @@ jobs:
         if: always() && steps.native.outcome != 'skipped'
         run: python3 -Bu desktop/preview/display_test.py x11
       - name: Sample virtual display updates during navigation
-        if: always() && steps.native.outcome == 'success'
+        if: always() && steps.native.outcome != 'skipped'
         run: python3 -Bu desktop/preview/display_test.py navigation

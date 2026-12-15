@@ -120,7 +120,10 @@ def startup(root, env, mode):
             if i == 2:
                 initial = toolbar(env)
                 if mode == "wayland":
-                    command(env, "wtype", "-M", "alt", "-k", "t", "-m", "alt")
+                    # The headless seat gains a keyboard when wtype connects. Allow
+                    # the application to bind the new wl_keyboard before key events.
+                    command(env, "wtype", "-s", "600", "-M", "alt", "-s", "100",
+                            "-k", "t", "-s", "100", "-m", "alt", "-s", "200")
                 else:
                     command(env, "xdotool", "key", "--clearmodifiers", "alt+t")
                 settings = profile / "mnemosyne-desktop/settings.json"
@@ -145,12 +148,12 @@ def navigation(root, env):
                      env=env, stdout=subprocess.DEVNULL) as recorder:
             time.sleep(0.8)
             assert recorder.poll() is None
-            args = ["wtype", "-M", "alt"]
+            args = ["wtype", "-s", "600", "-M", "alt", "-s", "100"]
             for _ in range(100):
                 args.extend(["-k", "Down", "-s", "14", "-k", "Up", "-s", "14"])
             start = time.monotonic()
             subprocess.run(args + ["-m", "alt"], env=env, timeout=15, check=True)
-            duration = time.monotonic() - start
+            duration = time.monotonic() - start - 0.7
             time.sleep(0.5)
             recorder.send_signal(signal.SIGINT)
             recorder.wait(timeout=10)
