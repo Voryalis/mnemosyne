@@ -1,0 +1,74 @@
+name: Verify performance of the public v0.1.2 archive
+on:
+  push:
+    branches: ['release/v0.1.2']
+    paths: ['.github/workflows/performance-v0.1.2.yml']
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      PYTHONPATH: desktop/preview
+      BUNDLE: mnemosyne-0.1.2-linux-x86_64
+      EXECUTABLE_SHA256: 89d92702241477f5fbaa1832f52f15c02cafecd520465c243a4c2f9a636cdfe2
+    steps:
+      - name: Load the same measurement tools used before release
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: f39446291dddf73f4a287c44fc103bbe118c5c52
+          persist-credentials: false
+      - name: Download the published archive anonymously
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 4 "https://github.com/$GITHUB_REPOSITORY/releases/download/v0.1.2/$BUNDLE.tar.gz" -o "$BUNDLE.tar.gz"
+          echo "1db067c615bf23399240761bc2ec66e6abc3cf41043e47015be750e665953caa  $BUNDLE.tar.gz" | sha256sum -c
+          tar -xzf "$BUNDLE.tar.gz"
+          test "$(cat "$BUNDLE/SOURCE")" = 2e33485dd633576a23a50b4b924afc7a97cd0b65
+          echo "$EXECUTABLE_SHA256  $BUNDLE/target/release/mnemosyne-desktop" | sha256sum -c
+          (cd "$BUNDLE" && sha256sum --quiet -c SHA256SUMS)
+      - name: Start with isolated display and font dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends xvfb sway xwayland xdotool grim wtype fonts-dejavu-core libxkbcommon-x11-0 ffmpeg wf-recorder
+      - name: Measure 20 seconds of idle use and five warm starts per display
+        run: |
+          python3 -Bu - <<'PY'
+          from pathlib import Path
+          import os, json, statistics, tempfile
+          from compare import BINARY, display, isolated_environment, launch, sway_display
+          binary = Path(os.environ["BUNDLE"]).resolve() / BINARY
+          for mode in ("sway", "x11"):
+              with tempfile.TemporaryDirectory() as t:
+                  root = Path(t)
+                  env = dict(isolated_environment(root), XDG_RUNTIME_DIR=t, WINIT_X11_SCALE_FACTOR="1")
+                  server = display(env, width=1440, height=960) if mode == "x11" else sway_display(root, env)
+                  with server as live:
+                      result = launch(binary, mode, live, root, True)
+                      repeats = [launch(binary, mode, live, root, False) for _ in range(5)]
+                  result.update(repeats_ms=repeats, median_ms=statistics.median(repeats))
+                  print("RELEASE_IDLE", json.dumps(result))
+                  assert result["size"] == [1060, 702]
+                  assert result["idle"]["seconds"] >= 20
+                  assert result["idle"]["rss_kib"] * 1024 <= 80_000_000 and result["idle"]["cpu_pct"] <= 1
+          PY
+      - name: Check uncached executable starts, restart preferences and visible page changes
+        run: |
+          python3 -Bu - <<'PY'
+          from pathlib import Path
+          import os, tempfile
+          import display_test as test
+          test.PACKAGE = Path(os.environ["BUNDLE"]).resolve()
+          test.EXPECTED = os.environ["EXECUTABLE_SHA256"]
+          assert test.digest(test.PACKAGE / test.BINARY) == test.EXPECTED
+          for mode in ("wayland","x11","navigation"):
+              with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp:
+                  root = Path(temp)
+                  with test.compositor(root) as session:
+                      if mode == "navigation":
+                          test.navigation(root, session, 240, 12)
+                      else:
+                          test.startup(root, session, mode)
+          PY
