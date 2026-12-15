@@ -163,12 +163,24 @@ def navigation(root, env, count, pause):
                                        text=True, timeout=12)
         frames = [line.split(",")[-1].strip() for line in data.splitlines()
                   if line and not line.startswith("#")]
-        changes = sum(a != b for a,b in zip(frames, frames[1:]))
-        print("NAVIGATION", json.dumps(dict(requested=count, key_pause_ms=pause, duration_s=round(duration,3),
-            recorded_frames=len(frames), distinct_images=len(set(frames)),
-            heading_changes=changes, changes_per_second=round(changes/duration,2))))
+        pts = json.loads(subprocess.check_output(
+            ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+             "frame=best_effort_timestamp_time", "-of", "json", capture],
+            text=True, timeout=12
+        ))["frames"]
+        assert len(frames) == len(pts)
+        times = [float(pts[i]["best_effort_timestamp_time"]) for i in range(1,len(frames))
+                 if frames[i] != frames[i-1]]
+        changes = len(times)
         if changes < 2:
             raise RuntimeError("Insufficient visible transitions to measure")
+        gaps = [1000 * (b-a) for a,b in zip(times,times[1:])]
+        print("NAVIGATION", json.dumps(dict(requested=count, key_pause_ms=pause, duration_s=round(duration,3),
+            recorded_frames=len(frames), distinct_images=len(set(frames)),
+            heading_changes=changes, sent_per_second=round(count/duration,2),
+            changes_per_second=round(changes/duration,2),
+            median_change_gap_ms=round(statistics.median(gaps),2),
+            p95_change_gap_ms=round(statistics.quantiles(gaps,n=100,method="inclusive")[94],2))))
 
 
 if __name__ == "__main__":
@@ -179,5 +191,6 @@ if __name__ == "__main__":
             if sys.argv[1] == "navigation":
                 navigation(root, session, 60, 50)
                 navigation(root, session, 200, 14)
+                navigation(root, session, 240, 12)
             else:
                 startup(root, session, sys.argv[1])
