@@ -1,0 +1,40 @@
+name: PR 11 display and restart checks
+on:
+  push:
+    branches: ['test/pr11-display-ce5be46']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify the original downloadable build of ce5be46
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/Voryalis/mnemosyne/actions/artifacts/16840750126/zip > preview.tar.gz
+          echo "5eeeedc7225a5beeb385d6e23b3aedc9f0a349b60f82487a122ef94ef74b37a9  preview.tar.gz" | sha256sum -c
+          tar -xzf preview.tar.gz
+          cd mnemosyne-pr11-linux-x86_64
+          sha256sum -c SHA256SUMS
+          test "$(cat SOURCE)" = "ce5be46dfa159493b450f122fccb5b21437afdbb"
+          sha256sum target/release/mnemosyne-desktop
+      - name: Prepare disposable headless display
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends sway xwayland xdotool grim wtype fonts-dejavu-core libxkbcommon-x11-0 ffmpeg wf-recorder
+      - name: Native Wayland startup and theme persistence
+        id: native
+        run: python3 -Bu desktop/preview/display_test.py wayland
+      - name: XWayland startup and theme persistence
+        if: always() && steps.native.outcome != 'skipped'
+        run: python3 -Bu desktop/preview/display_test.py x11
+      - name: Sample virtual display updates during navigation
+        if: always() && steps.native.outcome == 'success'
+        run: python3 -Bu desktop/preview/display_test.py navigation
