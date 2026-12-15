@@ -140,17 +140,18 @@ def startup(root, env, mode):
                                      selected=changed, restored=restored)))
 
 
-def navigation(root, env):
+def navigation(root, env, count, pause):
     # Only record the page heading on this synthetic output. No user desktop is involved.
-    capture = root / "heading.mkv"
+    capture = root / f"heading-{pause}.mkv"
     with window(PACKAGE / BINARY, root / "navigation", "wayland", env):
-        with process(["wf-recorder", "-g", "192,52 268x48", "-f", capture, "-c", "ffv1"],
+        # Keep receiving frames after the final key so SIGINT can finish the capture.
+        with process(["wf-recorder", "--no-damage", "-g", "192,52 268x48", "-f", capture, "-c", "ffv1"],
                      env=env, stdout=subprocess.DEVNULL) as recorder:
             time.sleep(0.8)
             assert recorder.poll() is None
             args = ["wtype", "-s", "600", "-M", "alt", "-s", "100"]
-            for _ in range(100):
-                args.extend(["-k", "Down", "-s", "14", "-k", "Up", "-s", "14"])
+            for _ in range(count // 2):
+                args.extend(["-k", "Down", "-s", str(pause), "-k", "Up", "-s", str(pause)])
             start = time.monotonic()
             subprocess.run(args + ["-m", "alt"], env=env, timeout=15, check=True)
             duration = time.monotonic() - start - 0.7
@@ -163,7 +164,7 @@ def navigation(root, env):
         frames = [line.split(",")[-1].strip() for line in data.splitlines()
                   if line and not line.startswith("#")]
         changes = sum(a != b for a,b in zip(frames, frames[1:]))
-        print("NAVIGATION", json.dumps(dict(requested=200, duration_s=round(duration,3),
+        print("NAVIGATION", json.dumps(dict(requested=count, key_pause_ms=pause, duration_s=round(duration,3),
             recorded_frames=len(frames), distinct_images=len(set(frames)),
             heading_changes=changes, changes_per_second=round(changes/duration,2))))
         if changes < 2:
@@ -176,6 +177,7 @@ if __name__ == "__main__":
         root = Path(temp)
         with compositor(root) as session:
             if sys.argv[1] == "navigation":
-                navigation(root, session)
+                navigation(root, session, 60, 50)
+                navigation(root, session, 200, 14)
             else:
                 startup(root, session, sys.argv[1])
