@@ -35,6 +35,14 @@ Resize events select a breakpoint using logical dimensions. The content and navi
 
 The [native UI review](desktop-ui-review.md) covers the v0.1.2 test build.
 
+### Development branch · Reading and citations
+
+Open a reference from Libraries or Research. Choose **Attachments** and **Read text** to view a stored PDF, DOCX, XLSX, TXT, Markdown, JSON, CSV or BibTeX attachment. Linked files and unsupported formats show why reading is unavailable.
+
+**Next chunk** continues within the current page. For PDFs, **Next page** appears at the end of a page. Use the previous controls to retrace passages or **Back** to return to the attachment list. The reader shows the parent reference, attachment key and text offset. A blank PDF page can still lead to another page. **Copy text** copies the current passage.
+
+For a citation export, choose **View BibTeX** on the reference. **Copy BibTeX** copies the entire Zotero entry, including line breaks, even when the preview is shortened. **Back** returns to the reference.
+
 ### v0.1.1 verification matrix
 
 The 11 screens rendered in all three themes at 1920 × 1080, 1280 × 800, 960 × 1080, 800 × 900 and 640 × 720 logical pixels on Xvfb at 1× and on native Wayland under nested Weston at 1×. X11 was additionally checked at 1.25× for the 960 and 640 logical widths. Native Wayland was checked at 2× at 640 × 720 logical pixels.
