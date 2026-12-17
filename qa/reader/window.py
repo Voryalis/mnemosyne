@@ -97,15 +97,62 @@ def key(mod,k):
     if X11: run("xdotool","key","--clearmodifiers",mod+"+"+k)
     else: run("wtype","-s",350,"-M",mod,"-s",60,"-k",k,"-s",60,"-m",mod,"-s",80)
     time.sleep(.25)
+class TestMouse:
+    """Bind the virtual mouse protocol on the private headless Sway compositor."""
+    def __init__(self):
+        import socket,struct
+        self.sock=socket.socket(socket.AF_UNIX)
+        self.sock.settimeout(4)
+        endpoint=HOME/ENV["WAYLAND_DISPLAY"]
+        assert endpoint.parent==HOME and endpoint.is_socket()
+        self.sock.connect(str(endpoint))
+        self.wire=lambda *v:struct.pack("<"+"I"*len(v),*v)
+        self.send(1,1,2)   # wl_display.get_registry
+        self.send(1,0,3)   # wl_display.sync
+        def recv(n):
+            data=b""
+            while len(data)<n:
+                r=self.sock.recv(n-len(data))
+                if not r:raise RuntimeError("private Sway socket closed")
+                data+=r
+            return data
+        interface=b"zwlr_virtual_pointer_manager_v1\0"
+        manager=None
+        while True:
+            obj,op,size=struct.unpack("<IHH",recv(8))
+            payload=recv(size-8)
+            if obj==3:break
+            if obj==2 and op==0:
+                name,length=struct.unpack("<II",payload[:8])
+                if payload[8:8+length]==interface:manager=name
+        assert manager is not None
+        padded=interface+b"\0"*((-len(interface))%4)
+        arg=self.wire(manager,len(interface))+padded+self.wire(1,4)
+        self.sock.sendall(self.wire(2,(8+len(arg))<<16)+arg)
+        self.send(4,0,0,5)
+        time.sleep(.42)
+        self.move(30,20)
+    def send(self,obj,op,*data):
+        self.sock.sendall(self.wire(obj,((len(data)+2)*4<<16)|op,*data))
+    def frame(self,op,*args):
+        self.send(5,op,int(time.monotonic()*1000)&0xffffffff,*args)
+        self.send(5,4)
+        time.sleep(.085)
+    def move(self,x,y):
+        self.frame(1,x,y,W,H)
+    def click(self,x,y):
+        self.move(x,y)
+        self.frame(2,0x110,1)
+        self.frame(2,0x110,0)
+        self.move(28,20)
+
+MOUSE=None
 def click(point):
     x,y=map(int,point[:2])
     if X11:
         run("xdotool","mousemove","--window",WIN,x,y,"sleep",".09","click",1,"mousemove","--window",WIN,28,20)
     else:
-        for cmd in [f"set {x} {y}","press button1","release button1","set 28 20"]:
-            reply=json.loads(run("swaymsg","-r","seat seat0 cursor "+cmd))
-            assert all(i["success"] for i in reply), reply
-            time.sleep(.08)
+        MOUSE.click(x,y)
     time.sleep(.32)
 
 def buttons(img):
@@ -114,7 +161,8 @@ def buttons(img):
     mask=(pixels>=60)&(pixels<202)
     edges=np.diff(np.pad(mask.astype("int8"),((0,0),(1,1))),axis=1)
     sides={}
-    for y,a,b in zip(*[np.where(edges==1)[0],np.where(edges==1)[1],np.where(edges==-1)[1]]):
+    ys,left=np.where(edges==1)
+    for y,a,b in zip(ys,left,np.where(edges==-1)[1]):
         if a>=175 and 24<=b-a<=225 and 50<y<img.height-32:
             sides.setdefault(int(y),[]).append((int(a),int(b)))
     found=[]
@@ -122,7 +170,7 @@ def buttons(img):
         for a,b in pairs:
             if any(abs(u-a)<=5 and abs(v-b)<=5 for h in range(27,30) for u,v in sides.get(y+h,())):
                 x=(a+b)//2
-                if not any(abs(cx-x)<5 and abs(cy-y-14)<4 for cx,cy,w in found):
+                if not any(abs(cx-x)<5 and abs(cy-y-14)<35 for cx,cy,w in found):
                     found.append((x,y+14,b-a))
     return sorted(found,key=lambda p:(p[1],p[0]))
 def groups(img):
@@ -346,6 +394,7 @@ def test_measure():
         record("default test.sh measured the correct binary and left a usable window")
 
 with display():
+    if not X11: MOUSE=TestMouse()
     try:
         test_reader()
         test_measure()
