@@ -64,7 +64,12 @@ def display():
             ENV["SWAYSOCK"]=wait_for(lambda:next((str(s) for s in HOME.glob("sway-ipc*.sock") if s.is_socket()),None),"Sway")
             time.sleep(.8)
             print("SWAY",run("swaymsg","-r","-t","get_version"))
-            yield
+            # Keep keyboard focus while copying. A short-lived wtype client
+            # alone removes the last keyboard immediately after each keystroke.
+            with process(["wtype","-s","260000"]) as keyboard:
+                time.sleep(.6)
+                assert keyboard.poll() is None
+                yield
 def visible():
     assert APP.poll() is None, "Desktop exited"
     if X11:
@@ -186,7 +191,7 @@ def screen(name,ready,save=False):
         rows=groups(img)
         if ready(rows):
             print("SCREEN",name,rows)
-            if save:capture(name,img)
+            if save:capture(name,img,inline=name in ("unicode-continuation","blank-pdf"))
             return rows
     return wait_for(load,name,7)
 def receipt():
@@ -244,7 +249,7 @@ def close():
 def test_reader():
     global APP,WIN
     config=HOME/"state/mnemosyne-preview/cc9340f/mnemosyne-desktop/settings.json"
-    config.parent.mkdir(parents=True,mode=0o700)
+    config.parent.mkdir(parents=True,mode=0o700,exist_ok=True)
     config.write_text(json.dumps(dict(jar=str(ROOT/"offline.jar"),groups="42",user="",proxy="",theme="aqua-graphite")))
     config.chmod(0o600)
     launch=time.monotonic()
@@ -365,6 +370,37 @@ def test_reader():
                 print("BOXES",groups(img))
             raise
 
+def packaged_backend():
+    # A separate pass launches the actual packaged Main on an offline proxy.
+    global APP,WIN
+    config=HOME/"state/mnemosyne-preview/cc9340f/mnemosyne-desktop/settings.json"
+    config.parent.mkdir(parents=True,mode=0o700,exist_ok=True)
+    jar=BUNDLE/"target/mnemosyne.jar"
+    config.write_text(json.dumps(dict(jar=str(jar),groups="42",user="",proxy="http://127.0.0.1:1",theme="aqua-graphite")))
+    config.chmod(0o600)
+    with process([BUNDLE/"test.sh","--launch","--display-backend",MODE],cwd=HOME) as app:
+        APP=app
+        WIN=wait_for(visible,"unmodified backend window",28)
+        if X11:run("xdotool","windowfocus",WIN)
+        time.sleep(1)
+        key("alt","b")
+        def child():
+            for task in Path(f"/proc/{app.pid}/task").glob("*/children"):
+                try:
+                    for pid in task.read_text().split():
+                        cmd=Path("/proc",pid,"cmdline").read_bytes().split(b"\0")
+                        if os.fsencode(jar) in cmd and b"stdio" in cmd and b"-jar" in cmd:
+                            return int(pid)
+                except FileNotFoundError:pass
+        pid=wait_for(child,"packaged Java child")
+        time.sleep(4)
+        assert child()==pid
+        capture("original-backend",inline=True)
+        key("alt","b")
+        wait_for(lambda:not Path(f"/proc/{pid}").exists(),"stop original backend")
+        close()
+        record("started and stopped original mnemosyne.jar in a private offline profile")
+
 def test_measure():
     global APP,WIN
     # Exercise the exact default launcher and JSON report shared with the user.
@@ -394,10 +430,18 @@ def test_measure():
         record("default test.sh measured the correct binary and left a usable window")
 
 with display():
-    if not X11: MOUSE=TestMouse()
+    if not X11:
+        MOUSE=TestMouse()
+        seats=json.loads(run("swaymsg","-r","-t","get_seats"))
+        print("SEATS",[(s["name"],s["capabilities"]) for s in seats])
+        with process(["wl-copy","--foreground","clipboard-ready"],stdout=subprocess.DEVNULL):
+            time.sleep(.3)
+            assert clipboard()=="clipboard-ready"
+        record("isolated Wayland clipboard self-test")
     try:
-        test_reader()
         test_measure()
+        packaged_backend()
+        test_reader()
     finally:
         (OUT/"checks.json").write_text(json.dumps(checks,indent=2))
 print("RESULT",MODE,len(checks),"checks passed")
