@@ -1,0 +1,64 @@
+name: Test the downloaded PR 13 reader with virtual displays
+on:
+  push:
+    branches: ['test/pr13-reader-end-to-end']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  reader:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        display: [x11, wayland]
+    env:
+      PREVIEW: mnemosyne-pr13-linux-x86_64
+      MODE: ${{ matrix.display }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Fetch and verify the existing portable build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/Voryalis/mnemosyne/actions/artifacts/16916897516/zip > preview.tar.gz
+          echo "e892fb86a3409e4ee8a4ad16a27204e7ca049bc68be42a28b035c8210942495b  preview.tar.gz" | sha256sum -c
+          tar -xzf preview.tar.gz
+          cd "$PREVIEW"
+          sha256sum -c SHA256SUMS
+          test "$(cat SOURCE)" = cc9340f0a0aac96c877eeb6191a06264804de721
+          echo "d6989ed2db33f887eb90186635b9e01b85873cc7535e4138ec22c3798d8e9dd9  target/release/mnemosyne-desktop" | sha256sum -c
+          echo "5cb3d875b9b6c2cbf5c9453e194ec786ccaf9a2be7216a633d5e22bb3625bcf8  target/mnemosyne.jar" | sha256sum -c
+      - name: Build a synthetic Zotero source with the packaged Java classes
+        run: |
+          set -euo pipefail
+          mkdir -p classes evidence
+          JAR="$PWD/$PREVIEW/target/mnemosyne.jar"
+          javac -proc:none -cp "$JAR" -d classes qa/reader/{Bridge,Offline}.java
+          printf 'Main-Class: io.mnemosyne.Offline\nClass-Path: file://%s\n\n' "$JAR" > test.mf
+          jar --create --file offline.jar --manifest test.mf -C classes .
+          /usr/bin/python3 -m py_compile qa/reader/window.py
+      - name: Set up a private display and clipboard
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends xvfb xclip xdotool xauth imagemagick sway grim wl-clipboard wtype fonts-dejavu-core libxkbcommon-x11-0 python3-numpy python3-pil
+      - name: Drive the packaged desktop with keyboard and mouse
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 -Bu qa/reader/window.py
+          (cd "$PREVIEW" && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: reader-test-${{ matrix.display }}
+          path: evidence/
+          retention-days: 14
+          if-no-files-found: warn
