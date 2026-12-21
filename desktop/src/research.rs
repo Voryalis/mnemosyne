@@ -1,9 +1,19 @@
+mod attachment;
+pub use attachment::AttachmentChunk;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 const LIMIT: usize = 20;
-const NOTE_CHUNK: usize = 2048;
-const MAX_NOTE_OFFSET: usize = 5_000_000;
+const TEXT_CHUNK: usize = 2048;
+const MAX_TEXT_OFFSET: usize = 5_000_000;
+
+// Position ordering follows the backend: physical page first, then UTF-16 offset.
+// Non-document result sets use page zero and store their ordinary start offset.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Default)]
+pub struct Position {
+    pub page: u32,
+    pub offset: usize,
+}
 
 #[derive(Clone, PartialEq, Eq)]
 pub enum Query {
@@ -29,6 +39,15 @@ pub enum Query {
     Note {
         key: String,
         offset: usize,
+    },
+    Attachment {
+        key: String,
+        parent: String,
+        page: u32,
+        offset: usize,
+    },
+    BibTeX {
+        key: String,
     },
     Duplicates,
 }
@@ -76,8 +95,15 @@ impl Query {
             ),
             Self::Note { key, offset } => (
                 "read_note",
-                json!({"library": library, "key": key, "offset": offset, "chars": NOTE_CHUNK}),
+                json!({"library": library, "key": key, "offset": offset, "chars": TEXT_CHUNK}),
             ),
+            Self::Attachment {
+                key, page, offset, ..
+            } => (
+                "read_attachment",
+                json!({"library": library, "key": key, "page": page, "offset": offset, "chars": TEXT_CHUNK}),
+            ),
+            Self::BibTeX { key } => ("export_bibtex", json!({"library": library, "key": key})),
             Self::Duplicates => (
                 "detect_duplicates",
                 json!({"library": library, "limit": 100}),
@@ -85,7 +111,25 @@ impl Query {
         }
     }
 
-    pub fn page(&self, start: usize) -> Option<Self> {
+    pub fn at(&self, position: Position) -> Option<Self> {
+        if let Self::Attachment { key, parent, .. } = self {
+            return (position.page > 0
+                && position.page <= i32::MAX as u32
+                && position.offset <= MAX_TEXT_OFFSET)
+                .then(|| Self::Attachment {
+                    key: key.clone(),
+                    parent: parent.clone(),
+                    page: position.page,
+                    offset: position.offset,
+                });
+        }
+        if position.page != 0 {
+            return None;
+        }
+        self.page(position.offset)
+    }
+
+    fn page(&self, start: usize) -> Option<Self> {
         match self {
             Self::Collections { .. } => Some(Self::Collections { start }),
             Self::References { collection, .. } => Some(Self::References {
@@ -101,12 +145,33 @@ impl Query {
                 kind: *kind,
                 start,
             }),
-            Self::Note { key, .. } if start <= MAX_NOTE_OFFSET => Some(Self::Note {
+            Self::Note { key, .. } if start <= MAX_TEXT_OFFSET => Some(Self::Note {
                 key: key.clone(),
                 offset: start,
             }),
-            Self::Detail { .. } | Self::Note { .. } | Self::Duplicates => None,
+            Self::Detail { .. }
+            | Self::Note { .. }
+            | Self::BibTeX { .. }
+            | Self::Attachment { .. }
+            | Self::Duplicates => None,
         }
+    }
+
+    pub fn position(&self) -> Position {
+        Position {
+            page: match self {
+                Self::Attachment { page, .. } => *page,
+                _ => 0,
+            },
+            offset: self.start(),
+        }
+    }
+
+    pub fn is_text(&self) -> bool {
+        matches!(
+            self,
+            Self::Note { .. } | Self::Attachment { .. } | Self::BibTeX { .. }
+        )
     }
 
     pub fn start(&self) -> usize {
@@ -115,12 +180,26 @@ impl Query {
             | Self::References { start, .. }
             | Self::Search { start, .. }
             | Self::Children { start, .. } => *start,
-            Self::Note { offset, .. } => *offset,
+            Self::Note { offset, .. } | Self::Attachment { offset, .. } => *offset,
             _ => 0,
         }
     }
 
     pub fn drills_from(&self, previous: &Self) -> bool {
+        if let (
+            Self::Attachment { parent, .. },
+            Self::Children {
+                key,
+                kind: ChildKind::Attachments,
+                ..
+            },
+        ) = (self, previous)
+        {
+            return parent == key;
+        }
+        if let (Self::BibTeX { key }, Self::Detail { key: reference }) = (self, previous) {
+            return key == reference;
+        }
         matches!(
             (self, previous),
             (
@@ -144,7 +223,7 @@ impl Query {
     }
 }
 
-pub fn update_offsets(offsets: &mut Vec<usize>, previous: usize, current: usize) {
+pub fn update_offsets<T: Ord>(offsets: &mut Vec<T>, previous: T, current: T) {
     if current > previous {
         if offsets.len() == 256 {
             offsets.remove(0);
@@ -263,6 +342,17 @@ pub struct Child {
     pub title: String,
     pub filename: String,
     pub content_type: String,
+    pub link_mode: String,
+    pub parent_item: String,
+}
+
+// A single BibTeX entry can include a long abstract. Keep shaping work bounded
+// without changing the original bytes copied on explicit request.
+pub fn bibtex_preview(entry: &str) -> (&str, bool) {
+    match entry.char_indices().nth(4096) {
+        Some((end, _)) => (&entry[..end], true),
+        None => (entry, false),
+    }
 }
 
 pub enum Reply {
@@ -271,13 +361,15 @@ pub enum Reply {
     Search(SearchPage),
     Detail(Item<Reference>),
     Children(ChildKind, Page<Child>),
-    Note(NoteChunk),
+    Note(TextChunk),
+    Attachment(AttachmentChunk),
+    BibTeX(String),
     Duplicates(DuplicateScan),
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct NoteChunk {
+pub struct TextChunk {
     pub text: String,
     pub offset: usize,
     pub next_offset: Option<usize>,
@@ -303,16 +395,43 @@ impl Reply {
             Query::Collections { .. } => serde_json::from_value(data).map(Self::Collections),
             Query::References { .. } => serde_json::from_value(data).map(Self::References),
             Query::Search { .. } => serde_json::from_value(data).map(Self::Search),
-            Query::Detail { .. } => serde_json::from_value(data).map(Self::Detail),
+            Query::Detail { key } => {
+                let item: Item<Reference> = serde_json::from_value(data)?;
+                if item.key != *key || !valid_item_key(key) {
+                    return Err(serde::de::Error::custom("Mismatched reference key"));
+                }
+                Ok(Self::Detail(item))
+            }
             Query::Children { kind, .. } => {
                 serde_json::from_value(data).map(|page| Self::Children(*kind, page))
             }
             Query::Note { offset, .. } => {
-                let chunk: NoteChunk = serde_json::from_value(data)?;
-                if chunk.offset != *offset || chunk.text.encode_utf16().count() > NOTE_CHUNK {
+                let chunk: TextChunk = serde_json::from_value(data)?;
+                if chunk.offset != *offset || chunk.text.encode_utf16().count() > TEXT_CHUNK {
                     return Err(serde::de::Error::custom("Invalid note response bounds"));
                 }
                 Ok(Self::Note(chunk))
+            }
+            Query::Attachment {
+                key,
+                parent,
+                page,
+                offset,
+            } => {
+                let result: AttachmentChunk = serde_json::from_value(data)?;
+                if !result.valid_for(key, parent, *page, *offset) {
+                    return Err(serde::de::Error::custom(
+                        "Invalid attachment source or position",
+                    ));
+                }
+                Ok(Self::Attachment(result))
+            }
+            Query::BibTeX { .. } => {
+                #[derive(Deserialize)]
+                struct Export {
+                    bibtex: String,
+                }
+                serde_json::from_value(data).map(|result: Export| Self::BibTeX(result.bibtex))
             }
             Query::Duplicates => serde_json::from_value(data).map(Self::Duplicates),
         }
@@ -328,7 +447,17 @@ impl Reply {
                 !chunk.truncated
                     && chunk.offset.checked_add(chunk.text.encode_utf16().count()) == Some(*next)
             }),
-            Self::Detail(_) | Self::Duplicates(_) => None,
+            Self::Attachment(document) => {
+                let page = document.page.unwrap_or(1);
+                return if let Some(offset) = document.chunk.next_offset {
+                    query.at(Position { page, offset })
+                } else {
+                    document
+                        .next_page
+                        .and_then(|page| query.at(Position { page, offset: 0 }))
+                };
+            }
+            Self::Detail(_) | Self::Duplicates(_) | Self::BibTeX(_) => None,
         }?;
         (start > query.start()).then(|| query.page(start)).flatten()
     }
@@ -365,6 +494,49 @@ mod tests {
     }
 
     #[test]
+    fn single_reference_bibtex_preserves_unicode_and_line_breaks() {
+        let query = Query::BibTeX {
+            key: "PARENT01".into(),
+        };
+        assert_eq!(
+            query.call("group:42"),
+            (
+                "export_bibtex",
+                json!({"key":"PARENT01","library":"group:42"})
+            )
+        );
+        assert!(query.drills_from(&Query::Detail {
+            key: "PARENT01".into()
+        }));
+        assert!(!query.drills_from(&Query::Detail {
+            key: "PARENT02".into()
+        }));
+        let entry = "@book{abc,\n  title = {北京 · Bakı}\n}\n";
+        let result = Reply::parse(&query, json!({"bibtex":entry})).unwrap();
+        assert!(result.next(&query).is_none());
+        assert!(matches!(result,Reply::BibTeX(value) if value == entry));
+        assert!(Reply::parse(&query, json!({"bibtex": null})).is_err());
+    }
+
+    #[test]
+    fn bibtex_preview_stops_on_a_unicode_boundary_without_changing_the_export() {
+        let prefix = "学".repeat(4096);
+        assert_eq!(bibtex_preview(&prefix), (prefix.as_str(), false));
+        let full = format!("{prefix}📚");
+        assert_eq!(bibtex_preview(&full), (prefix.as_str(), true));
+        assert!(full.ends_with('📚'));
+    }
+
+    #[test]
+    fn details_must_match_the_selected_reference_before_export() {
+        let detail = Query::Detail {
+            key: "PARENT01".into(),
+        };
+        assert!(Reply::parse(&detail, json!({"key":"PARENT02","data":{}})).is_err());
+        assert!(Reply::parse(&detail, json!({"key":"PARENT01","data":{}})).is_ok());
+    }
+
+    #[test]
     fn previous_page_uses_visited_offsets_for_short_pages() {
         let mut offsets = Vec::new();
         update_offsets(&mut offsets, 0, 7);
@@ -390,7 +562,7 @@ mod tests {
         let data = json!({"text":"📚x","offset":7,"nextOffset":10,"truncated":false});
         let chunk = Reply::parse(&query, data.clone()).unwrap();
         assert_eq!(chunk.next(&query).unwrap().start(), 10);
-        assert!(query.page(MAX_NOTE_OFFSET + 1).is_none());
+        assert!(query.page(MAX_TEXT_OFFSET + 1).is_none());
 
         let mut wrong_offset = data.clone();
         wrong_offset["offset"] = json!(0);

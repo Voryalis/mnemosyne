@@ -538,6 +538,13 @@ mod tests {
                 key: key.into(),
                 offset: 0,
             },
+            Query::Attachment {
+                key: "ATTACH01".into(),
+                parent: key.into(),
+                page: 1,
+                offset: 0,
+            },
+            Query::BibTeX { key: key.into() },
             Query::Duplicates,
         ];
         for (name, args) in queries
