@@ -9,7 +9,7 @@ use iced::{
     widget::{Column, Row, column, container, pick_list, responsive, row, text, text_input},
 };
 
-use super::{action, heading, panel, picker_style};
+use super::{action, heading, panel, picker_style, primary_action};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct LibraryOption<'a> {
@@ -124,10 +124,10 @@ pub(super) fn workspace(app: &App, t: Tokens) -> Element<'_, Ui> {
         };
         content = content.push(text(message).size(theme::TEXT).color(t.secondary));
     } else {
-        content = content.push(library_picker(app, t));
+        let picker = library_picker(app, t);
         content = match app.page {
-            Page::Research => content.push(
-                row![
+            Page::Research => {
+                let search = row![
                     text_input("Search titles, creators or years", &app.search_input)
                         .id(crate::keyboard_focus::SEARCH_FIELD)
                         .width(Fill)
@@ -136,21 +136,32 @@ pub(super) fn workspace(app: &App, t: Tokens) -> Element<'_, Ui> {
                         .style(move |_, status| t.input(status))
                         .on_input_maybe(ready.then_some(Ui::EditSearch))
                         .on_submit(Ui::Search),
-                    action(
+                    primary_action(
                         "Search",
                         t,
                         (enabled && !app.search_input.trim().is_empty()).then_some(Ui::Search),
                     )
                 ]
                 .spacing(8)
-                .align_y(Alignment::Center),
-            ),
-            Page::Duplicates => content.push(action(
+                .align_y(Alignment::Center);
+                if app.layout().narrow() {
+                    content.spacing(8).push(picker).push(search)
+                } else {
+                    content.push(
+                        row![
+                            container(picker).width(iced::Length::FillPortion(2)),
+                            search.width(iced::Length::FillPortion(3))
+                        ]
+                        .spacing(12),
+                    )
+                }
+            }
+            Page::Duplicates => content.push(picker).push(action(
                 "Scan first 100 references",
                 t,
                 enabled.then_some(Ui::Read(Query::Duplicates)),
             )),
-            _ => content.push(
+            _ => content.push(picker).push(
                 row![
                     action(
                         "Collections",
@@ -192,21 +203,22 @@ pub(super) fn workspace(app: &App, t: Tokens) -> Element<'_, Ui> {
     {
         content = content.push(text(problem.description()).size(theme::TEXT).color(t.error));
     }
-    let controls = panel("Read-only Zotero", container(content).padding(12), t);
+    // The persistent status bar already shows the session's access mode.
+    let controls = if app.page == Page::Research {
+        content.into()
+    } else {
+        panel("Read-only Zotero", container(content).padding(12), t)
+    };
     let mut workspace = column![controls].spacing(12);
     if let Some(result) = &app.read_result
         && result.screen == app.page
     {
         let panel = research_result(app, result, t, enabled);
-        workspace = if result.query.is_text() {
-            workspace.push(
-                container(panel)
-                    .id(crate::keyboard_focus::READER)
-                    .width(Fill),
-            )
-        } else {
-            workspace.push(panel)
-        };
+        workspace = workspace.push(
+            container(panel)
+                .id(crate::keyboard_focus::RESULT)
+                .width(Fill),
+        );
     }
     workspace.into()
 }
@@ -265,11 +277,7 @@ fn research_result<'a>(
         }
         Reply::References(page) => {
             for (index, item) in page.items.iter().enumerate() {
-                let summary = [item.data.authors(), item.data.date.clone()]
-                    .into_iter()
-                    .filter(|value| !value.is_empty())
-                    .collect::<Vec<_>>()
-                    .join(" · ");
+                let summary = item.data.byline();
                 rows = rows.push(result_row(
                     item.data.title.clone(),
                     summary,
@@ -286,7 +294,9 @@ fn research_result<'a>(
             )
         }
         Reply::Search(page) => {
-            if let Query::Search { query, .. } = query {
+            if let Query::Search { query, .. } = query
+                && query != app.search_input.trim()
+            {
                 rows = rows.push(
                     container(
                         text(format!("Results for {query}"))
@@ -322,17 +332,39 @@ fn research_result<'a>(
         }
         Reply::Detail(item) => {
             let reference = &item.data;
+            let byline = reference.byline();
+            let title = if reference.title.trim().is_empty() {
+                "Untitled reference"
+            } else {
+                &reference.title
+            };
+            let mut metadata =
+                column![heading(title, 18).wrapping(layout_text::Wrapping::WordOrGlyph)].spacing(6);
+            if !byline.is_empty() {
+                metadata = metadata.push(
+                    text(byline)
+                        .size(14)
+                        .color(t.secondary)
+                        .wrapping(layout_text::Wrapping::WordOrGlyph),
+                );
+            }
+            if !reference.doi.trim().is_empty() {
+                metadata = metadata.push(
+                    text(format!("DOI  {}", reference.doi))
+                        .size(theme::TEXT)
+                        .wrapping(layout_text::Wrapping::WordOrGlyph),
+                );
+            }
+            if !reference.url.trim().is_empty() {
+                metadata = metadata.push(
+                    text(&reference.url)
+                        .size(theme::TEXT)
+                        .color(t.secondary)
+                        .wrapping(layout_text::Wrapping::WordOrGlyph),
+                );
+            }
             rows = column![
-                heading(&reference.title, 16).wrapping(iced::widget::text::Wrapping::WordOrGlyph),
-                text(reference.authors()).size(theme::TEXT),
-                text(&reference.date).size(theme::TEXT),
-                text(&reference.doi)
-                    .size(theme::TEXT)
-                    .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
-                text(&reference.url)
-                    .size(theme::TEXT)
-                    .color(t.accent)
-                    .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+                metadata,
                 row![
                     action(
                         "Attachments",
@@ -364,17 +396,19 @@ fn research_result<'a>(
                             key: item.key.clone()
                         }))
                     ),
-                    action(
-                        "Copy source URL",
-                        t,
-                        url::Url::parse(&reference.url)
-                            .ok()
-                            .filter(|address| matches!(address.scheme(), "http" | "https")
-                                && address.username().is_empty()
-                                && address.password().is_none())
-                            .map(|_| Ui::CopyResearch(reference.url.clone()))
-                    ),
                 ]
+                .push(
+                    url::Url::parse(&reference.url)
+                        .ok()
+                        .filter(|address| matches!(address.scheme(), "http" | "https")
+                            && address.username().is_empty()
+                            && address.password().is_none())
+                        .map(|_| action(
+                            "Copy source URL",
+                            t,
+                            Some(Ui::CopyResearch(reference.url.clone()))
+                        ))
+                )
                 .spacing(8)
                 .wrap(),
             ]
@@ -485,7 +519,8 @@ fn research_result<'a>(
                     container(
                         column![
                             text(&chunk.text)
-                                .size(theme::TEXT)
+                                .size(15)
+                                .line_height(iced::widget::text::LineHeight::Relative(1.45))
                                 .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
                             action("Copy text", t, Some(Ui::CopyResearch(chunk.text.clone()))),
                         ]
@@ -625,7 +660,24 @@ fn research_result<'a>(
                         next.clone().filter(|_| enabled).map(Ui::Read),
                     ));
             }
-            container(controls.wrap()).padding(8)
+            if let Reply::Search(page) = reply
+                && !page.results.is_empty()
+                && app.library_choice.as_deref().is_some_and(|library| {
+                    page.results.iter().all(|item| item.key(library).is_some())
+                })
+            {
+                let start = query.start();
+                controls = controls.push(
+                    text(format!(
+                        "Results {}–{}",
+                        start + 1,
+                        start + page.results.len()
+                    ))
+                    .size(theme::SMALL)
+                    .color(t.secondary),
+                );
+            }
+            container(controls.align_y(Alignment::Center).wrap()).padding(8)
         };
         rows = column![navigation(), rows].spacing(2);
         let repeat_controls = match reply {

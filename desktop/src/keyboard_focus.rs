@@ -15,10 +15,10 @@ pub fn reset_scroll<T>() -> Task<T> {
     operation::snap_to(WORKSPACE, RelativeOffset::START)
 }
 
-pub const READER: &str = "research-reader";
+pub const RESULT: &str = "research-result";
 
-pub fn reveal_reader<T: Send + 'static>() -> Task<T> {
-    operate(ReaderBounds::default()).then(|y| {
+pub fn reveal_result<T: Send + 'static>() -> Task<T> {
+    operate(ResultBounds::default()).then(|y| {
         operation::scroll_to(
             WORKSPACE,
             AbsoluteOffset {
@@ -30,14 +30,14 @@ pub fn reveal_reader<T: Send + 'static>() -> Task<T> {
 }
 
 // The picker, library list and search field can take up the entire viewport.
-// Measure the actual reader location so wrapped titles and scaling are respected.
+// Measure the actual result location so wrapped titles and scaling are respected.
 #[derive(Default)]
-struct ReaderBounds {
+struct ResultBounds {
     viewport: Option<f32>,
     top: Option<f32>,
 }
 
-impl Operation<f32> for ReaderBounds {
+impl Operation<f32> for ResultBounds {
     fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<f32>)) {
         operate(self);
     }
@@ -56,7 +56,7 @@ impl Operation<f32> for ReaderBounds {
     }
 
     fn container(&mut self, id: Option<&Id>, bounds: Rectangle) {
-        if id == Some(&Id::new(READER)) {
+        if id == Some(&Id::new(RESULT)) {
             self.top = self.viewport.map(|y| (bounds.y - y - 8.0).max(0.0));
         }
     }
@@ -154,8 +154,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reader_targets_the_panel_after_wrapped_controls() {
-        let mut reader = ReaderBounds {
+    fn result_targets_the_panel_after_wrapped_controls() {
+        let mut reader = ResultBounds {
             viewport: Some(48.0),
             ..Default::default()
         };
@@ -167,9 +167,9 @@ mod tests {
         };
         reader.container(Some(&Id::new(SIDEBAR)), bounds);
         assert!(matches!(reader.finish(), Outcome::None));
-        reader.container(Some(&Id::new(READER)), bounds);
+        reader.container(Some(&Id::new(RESULT)), bounds);
         assert!(matches!(reader.finish(), Outcome::Some(228.0)));
-        reader.container(Some(&Id::new(READER)), Rectangle { y: 50.0, ..bounds });
+        reader.container(Some(&Id::new(RESULT)), Rectangle { y: 50.0, ..bounds });
         assert!(matches!(reader.finish(), Outcome::Some(0.0)));
     }
 

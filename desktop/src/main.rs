@@ -635,20 +635,14 @@ impl App {
                 self.read(query)
             }
             Message::Ui(Ui::BackToResults) if self.activity.is_none() => {
-                let mut reset_scroll = false;
                 if self
                     .read_back
                     .last()
                     .is_some_and(|result| result.screen == self.page)
                 {
-                    reset_scroll = self
-                        .read_result
-                        .as_ref()
-                        .is_some_and(|result| result.query.is_text());
                     self.read_result = self.read_back.pop();
-                }
-                if reset_scroll {
-                    keyboard_focus::reset_scroll()
+                    self.read_problem = None;
+                    keyboard_focus::reveal_result()
                 } else {
                     Task::none()
                 }
@@ -680,7 +674,7 @@ impl App {
                 }
                 match result {
                     Ok(reply) if self.client.is_some() => {
-                        let show_text_start = screen == self.page && query.is_text();
+                        let new_search = matches!(query, research::Query::Search { start: 0, .. });
                         let previous = self.read_result.take().filter(|item| item.screen == screen);
                         let mut offsets = Vec::new();
                         if let Some(previous) = previous {
@@ -707,10 +701,12 @@ impl App {
                             reply,
                             offsets,
                         });
-                        if show_text_start {
-                            keyboard_focus::reveal_reader()
-                        } else {
+                        if screen != self.page {
                             Task::none()
+                        } else if new_search {
+                            keyboard_focus::reset_scroll()
+                        } else {
+                            keyboard_focus::reveal_result()
                         }
                     }
                     Ok(_) => {
@@ -718,6 +714,12 @@ impl App {
                         Task::none()
                     }
                     Err(problem) => {
+                        let problem = match (problem, query) {
+                            (Problem::ReadTool, research::Query::Attachment { .. }) => {
+                                Problem::AttachmentRead
+                            }
+                            _ => problem,
+                        };
                         self.read_problem = Some((screen, problem));
                         if screen == self.page {
                             keyboard_focus::reset_scroll()
@@ -1005,6 +1007,81 @@ fn main() -> iced::Result {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_rejected_attachment_read_suggests_checking_file_size() {
+        let mut app = App::default();
+        for (query, problem, expected) in [
+            (
+                research::Query::Attachment {
+                    key: "ATTACH01".into(),
+                    parent: "PARENT01".into(),
+                    page: 1,
+                    offset: 0,
+                },
+                Problem::ReadTool,
+                Problem::AttachmentRead,
+            ),
+            (
+                research::Query::Attachment {
+                    key: "ATTACH01".into(),
+                    parent: "PARENT01".into(),
+                    page: 1,
+                    offset: 0,
+                },
+                Problem::Timeout,
+                Problem::Timeout,
+            ),
+            (
+                research::Query::Collections { start: 0 },
+                Problem::ReadTool,
+                Problem::ReadTool,
+            ),
+        ] {
+            let _ = app.update(Message::ReadFinished {
+                screen: Page::Research,
+                query,
+                client: None,
+                result: Err(problem),
+            });
+            assert_eq!(app.read_problem, Some((Page::Research, expected)));
+        }
+        assert!(Problem::AttachmentRead.description().contains("25 MiB"));
+    }
+
+    #[test]
+    fn back_is_local_to_the_active_screen_and_clears_stale_errors() {
+        let prior = ReadResult {
+            screen: Page::Research,
+            query: research::Query::Search {
+                query: "rail".into(),
+                start: 20,
+            },
+            reply: research::Reply::Search(research::SearchPage {
+                results: vec![],
+                next_start: None,
+            }),
+            offsets: vec![research::Position::default()],
+        };
+        let mut app = App {
+            page: Page::Libraries,
+            read_back: vec![prior],
+            read_problem: Some((Page::Research, Problem::AttachmentRead)),
+            ..App::default()
+        };
+        let _ = app.update(Message::Ui(Ui::BackToResults));
+        assert_eq!(app.read_back.len(), 1);
+        app.page = Page::Research;
+        app.activity = Some(Activity::Reading);
+        let _ = app.update(Message::Ui(Ui::BackToResults));
+        assert_eq!(app.read_back.len(), 1);
+        app.activity = None;
+        let _ = app.update(Message::Ui(Ui::BackToResults));
+        assert!(app.read_back.is_empty() && app.read_problem.is_none());
+        let current = app.read_result.unwrap();
+        assert_eq!(current.query.start(), 20);
+        assert_eq!(current.offsets.len(), 1);
+    }
 
     #[test]
     fn failed_backend_save_keeps_the_approved_path_when_theme_changes() {

@@ -34,3 +34,19 @@ These views show the disconnected state at 960 × 720 in Aqua Graphite. At this 
 The owner reported discomfort with v0.1.1 and no issues during the subsequent native Hyprland preview check. The [tested development build](https://github.com/Voryalis/mnemosyne/pull/11) met both idle targets. This feedback covers the test session. Continue checking representative research workflows and keyboard access before expanding the interface.
 
 Review method adapted from [Unslop](https://github.com/heydamir/unslop/tree/main/skills/unslop) by Damir Sokolovsky ([@heydamir](https://x.com/heydamir)), CC BY 4.0, for a native Rust/Iced application.
+
+## Research navigation for v0.2.0
+
+A researcher comparing titles needs to see the library, query and current page together. At 640 × 720, the old controls repeated the access mode from the status bar and the query from the search field. Removing those repetitions makes room for seven complete rows in this example, up from five. With longer titles the count varies. Editing the field brings back the original query label until the next search succeeds.
+
+| Before, at bc48b66 | Proposed navigation |
+| --- | --- |
+| ![Five complete results with the repeated query](screenshots/research-before-navigation.png) | ![Seven complete results and the range beside the page controls](screenshots/research-navigation.png) |
+
+At 900 logical pixels and above, the library picker shares a row with search. Narrow windows stack the controls. Both layouts keep the route visible for groups with similar names. Reference details group authors and dates, omit empty fields and offer URL copying only for eligible links.
+
+![Attachment reader in Obsidian Graphite at 960 × 720](screenshots/research-reader.png)
+
+The reader uses 15-pixel text with more space between lines. Page and offset remain beside the attachment key. **Alt+Left** and **Back** use the same history, so a return to the result list keeps its page. The previous and next controls still move between passages.
+
+These offscreen Iced and Tiny Skia captures use synthetic records at 1×. The status bar shows the existing package version. For workstation review, compare a long group name in a narrow window, a search edited after loading a page, a reference with missing fields and a multi-page PDF. Check that the selected group remains identifiable and that returning from the reader preserves the path to the result list.

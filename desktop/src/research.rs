@@ -302,6 +302,14 @@ pub struct Creator {
 }
 
 impl Reference {
+    pub fn byline(&self) -> String {
+        [self.authors(), self.date.trim().to_owned()]
+            .into_iter()
+            .filter(|value| !value.trim().is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ")
+    }
+
     pub fn authors(&self) -> String {
         self.creators
             .iter()
@@ -466,6 +474,21 @@ impl Reply {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn byline_omits_missing_fields_and_separators() {
+        let mut item = Reference::default();
+        assert_eq!(item.byline(), "");
+        item.date = "2026".into();
+        assert_eq!(item.byline(), "2026");
+        item.creators.push(Creator {
+            name: "研究组".into(),
+            ..Creator::default()
+        });
+        assert_eq!(item.byline(), "研究组 · 2026");
+        item.date = " ".into();
+        assert_eq!(item.byline(), "研究组");
+    }
 
     #[test]
     fn pagination_and_authorized_search_ids_match_mcp_schema() {
