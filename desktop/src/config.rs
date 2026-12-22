@@ -47,6 +47,8 @@ pub struct Config {
     pub groups: String,
     pub proxy: String,
     pub manual_start: bool,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub maintenance_dir: String,
 }
 
 pub fn config_path() -> Option<PathBuf> {
@@ -111,11 +113,20 @@ impl Config {
     }
 
     pub fn validate(&self) -> Result<(), &'static str> {
-        if [&self.jar, &self.user, &self.groups, &self.proxy]
-            .into_iter()
-            .any(|value| value.len() > 2048 || value.chars().any(char::is_control))
+        if [
+            &self.jar,
+            &self.user,
+            &self.groups,
+            &self.proxy,
+            &self.maintenance_dir,
+        ]
+        .into_iter()
+        .any(|value| value.len() > 2048 || value.chars().any(char::is_control))
         {
             return Err("Settings must be single-line values of at most 2048 bytes.");
+        }
+        if !self.maintenance_dir.is_empty() && !Path::new(&self.maintenance_dir).is_absolute() {
+            return Err("Use an absolute path for the private maintenance directory.");
         }
         if !self.jar.is_empty() && !Path::new(&self.jar).is_absolute() {
             return Err("Use an absolute backend JAR path.");

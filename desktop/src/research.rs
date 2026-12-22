@@ -1,3 +1,4 @@
+pub mod archive;
 mod attachment;
 mod maintenance;
 pub use attachment::AttachmentChunk;
@@ -57,6 +58,17 @@ pub enum Query {
     Verify {
         key: String,
         expected: String,
+    },
+    Backups {
+        start: usize,
+    },
+    Inspect {
+        id: String,
+    },
+    Manifest {
+        id: String,
+        root: String,
+        preview: Option<archive::Expected>,
     },
     Duplicates,
 }
@@ -121,6 +133,22 @@ impl Query {
                 "verify_attachment",
                 json!({"library": library, "key": key, "expectedSha256": expected}),
             ),
+            Self::Backups { start } => (
+                "list_backups",
+                json!({"library": library, "start": start, "limit": LIMIT}),
+            ),
+            Self::Inspect { id } => (
+                "inspect_backup",
+                json!({"library": library, "backupId": id}),
+            ),
+            Self::Manifest { id, root, preview } => (
+                if preview.is_some() {
+                    "verify_evidence_archive"
+                } else {
+                    "plan_evidence_archive"
+                },
+                json!({"library": library, "manifestId": id, "root": root}),
+            ),
             Self::Duplicates => (
                 "detect_duplicates",
                 json!({"library": library, "limit": 100}),
@@ -148,6 +176,7 @@ impl Query {
 
     fn page(&self, start: usize) -> Option<Self> {
         match self {
+            Self::Backups { .. } => Some(Self::Backups { start }),
             Self::Standalone { .. } => Some(Self::Standalone { start }),
             Self::Collections { .. } => Some(Self::Collections { start }),
             Self::References { collection, .. } => Some(Self::References {
@@ -172,6 +201,8 @@ impl Query {
             | Self::BibTeX { .. }
             | Self::Attachment { .. }
             | Self::Verify { .. }
+            | Self::Inspect { .. }
+            | Self::Manifest { .. }
             | Self::Duplicates => None,
         }
     }
@@ -196,6 +227,7 @@ impl Query {
     pub fn start(&self) -> usize {
         match self {
             Self::Collections { start }
+            | Self::Backups { start }
             | Self::Standalone { start }
             | Self::References { start, .. }
             | Self::Search { start, .. }
@@ -232,6 +264,7 @@ impl Query {
                 Self::Detail { .. },
                 Self::References { .. } | Self::Search { .. } | Self::Duplicates
             ) | (Self::Verify { .. }, Self::Standalone { .. })
+                | (Self::Inspect { .. }, Self::Backups { .. })
                 | (Self::Children { .. }, Self::Detail { .. })
                 | (
                     Self::Note { .. },
@@ -396,6 +429,11 @@ pub enum Reply {
     BibTeX(String),
     Standalone(Page<Child>),
     Verification(Verification),
+    Backups(archive::Backups),
+    Inspection(archive::Inspection),
+    Preview(archive::Preview),
+    Archive(archive::Verified),
+    ChangedManifest,
     Duplicates(DuplicateScan),
 }
 
@@ -469,6 +507,9 @@ impl Reply {
             Query::Verify { key, expected } => {
                 Verification::parse(key, expected, data).map(Self::Verification)
             }
+            Query::Backups { .. } | Query::Inspect { .. } | Query::Manifest { .. } => {
+                archive::parse(query, data)
+            }
             Query::Duplicates => serde_json::from_value(data).map(Self::Duplicates),
         }
     }
@@ -493,7 +534,15 @@ impl Reply {
                         .and_then(|page| query.at(Position { page, offset: 0 }))
                 };
             }
-            Self::Detail(_) | Self::Duplicates(_) | Self::BibTeX(_) | Self::Verification(_) => None,
+            Self::Backups(page) => page.next_start,
+            Self::Detail(_)
+            | Self::Duplicates(_)
+            | Self::BibTeX(_)
+            | Self::Inspection(_)
+            | Self::Preview(_)
+            | Self::Archive(_)
+            | Self::ChangedManifest
+            | Self::Verification(_) => None,
         }?;
         (start > query.start()).then(|| query.page(start)).flatten()
     }

@@ -1,3 +1,5 @@
+mod worker;
+
 use crate::config::{self, Config};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -37,6 +39,7 @@ pub enum Problem {
     ZoteroDiscovery,
     ReadTool,
     AttachmentRead,
+    Maintenance,
 }
 
 impl Problem {
@@ -62,6 +65,9 @@ impl Problem {
             }
             Self::Protocol => "The backend returned an invalid or unsupported MCP response.",
             Self::Exited => "The owned Java process has exited. Start it again from Connections.",
+            Self::Maintenance => {
+                "Maintenance failed. Check Python 3.10+, the private folder, library access and selected records. For SOCKS, check PySocks."
+            }
             Self::AttachmentRead => {
                 "Could not read the attachment. Check that the file is synced, accessible and no larger than 25 MiB."
             }
@@ -97,6 +103,7 @@ pub struct Client {
     next_id: u64,
     pub version: String,
     _session_lock: Option<fs::File>,
+    pub worker: Option<worker::Bundle>,
 }
 
 impl std::fmt::Debug for Client {
@@ -208,11 +215,26 @@ pub async fn start(
     if (config.user == "auto" || config.groups == "auto") && key.is_none() {
         return Err(Problem::CredentialsUnavailable);
     }
-    let command = owned_java_command(&jar, config, key);
-    Client::launch_cancellable(command, REQUEST_TIMEOUT, Some(lock), async {
+    let directory = config.maintenance_dir.clone();
+    let mut command = owned_java_command(&jar, config, key);
+    // A missing private directory must not prevent ordinary library reads.
+    let worker = if directory.is_empty() {
+        None
+    } else {
+        tokio::task::spawn_blocking(move || worker::Bundle::prepare(directory))
+            .await
+            .ok()
+            .and_then(Result::ok)
+    };
+    if let Some(bundle) = &worker {
+        bundle.configure(&mut command);
+    }
+    let mut client = Client::launch_cancellable(command, REQUEST_TIMEOUT, Some(lock), async {
         let _ = cancel.await;
     })
-    .await
+    .await?;
+    client.worker = worker;
+    Ok(client)
 }
 
 fn owned_java_command(jar: &Path, config: Config, key: Option<OsString>) -> Command {
@@ -297,6 +319,7 @@ impl Client {
             next_id: 0,
             version: String::new(),
             _session_lock: session_lock,
+            worker: None,
         };
         let handshake = async {
             let reply = client.request("initialize", json!({
@@ -386,8 +409,13 @@ impl Client {
     }
 
     async fn tool_data(&mut self, name: &str, arguments: Value) -> Result<Value, Problem> {
+        let deadline = match name {
+            "verify_evidence_archive" | "plan_evidence_archive" | "list_backups"
+            | "inspect_backup" => Duration::from_secs(155),
+            _ => REQUEST_TIMEOUT,
+        };
         let value = timeout(
-            REQUEST_TIMEOUT,
+            deadline,
             self.request("tools/call", json!({"name": name, "arguments": arguments})),
         )
         .await
@@ -428,8 +456,14 @@ impl Client {
         library: &str,
         query: &crate::research::Query,
     ) -> Result<crate::research::Reply, Problem> {
+        if query.needs_worker() && (self.worker.is_none() || !query.valid_worker_request()) {
+            return Err(Problem::Maintenance);
+        }
         let (name, arguments) = query.call(library);
-        let data = self.tool_data(name, arguments).await?;
+        let data = match self.tool_data(name, arguments).await {
+            Err(Problem::ReadTool) if query.needs_worker() => return Err(Problem::Maintenance),
+            result => result?,
+        };
         crate::research::Reply::parse(query, data).map_err(|_| Problem::Protocol)
     }
 
@@ -553,6 +587,23 @@ mod tests {
             Query::Verify {
                 key: key.into(),
                 expected: "a".repeat(64),
+            },
+            Query::Backups { start: 0 },
+            Query::Inspect {
+                id: "a".repeat(32),
+            },
+            Query::Manifest {
+                id: "b".repeat(32),
+                root: key.into(),
+                preview: None,
+            },
+            Query::Manifest {
+                id: "b".repeat(32),
+                root: key.into(),
+                preview: Some(crate::research::archive::Expected {
+                    plan: "a".repeat(64),
+                    files: vec!["b".repeat(64)],
+                }),
             },
             Query::Duplicates,
         ];

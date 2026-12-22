@@ -90,6 +90,7 @@ enum Field {
     User,
     Groups,
     Proxy,
+    Maintenance,
 }
 
 #[derive(Clone)]
@@ -106,6 +107,8 @@ enum Ui {
     CopyKeyPage,
     SelectLibrary(String),
     CycleLibrary,
+    EditManifest(String),
+    EditRoot(String),
     SelectEvidence(String),
     EditDigest(String),
     EditSearch(String),
@@ -189,6 +192,8 @@ struct App {
     discovery: Option<bool>,
     libraries: Vec<Library>,
     library_choice: Option<String>,
+    manifest: String,
+    root: String,
     evidence_key: Option<String>,
     digest: String,
     search_input: String,
@@ -411,6 +416,8 @@ impl App {
                     && self.draft.user.is_empty()
                     && self.draft.groups.is_empty()
                     && self.draft.proxy == self.config.proxy
+                    && self.draft.maintenance_dir == self.config.maintenance_dir
+                    && self.draft.manual_start == self.config.manual_start
                 {
                     self.draft = snapshot.clone();
                 }
@@ -463,6 +470,8 @@ impl App {
             || !self.draft.jar.is_empty()
             || !self.offer_automatic_routes()
             || self.config.proxy != self.draft.proxy
+            || self.config.maintenance_dir != self.draft.maintenance_dir
+            || self.config.manual_start != self.draft.manual_start
             || std::env::var_os("MNEMOSYNE_BACKEND_JAR").is_some_and(|s| !s.is_empty())
         {
             return None;
@@ -521,6 +530,8 @@ impl App {
     }
 
     fn clear_reads(&mut self) {
+        self.manifest.clear();
+        self.root.clear();
         self.clear_evidence();
         self.show_reader_tools = false;
         self.library_choice = None;
@@ -529,7 +540,42 @@ impl App {
         self.read_problem = None;
     }
 
+    fn worker_ready(&self) -> bool {
+        self.client
+            .as_ref()
+            .and_then(|client| client.worker.as_ref())
+            .is_some_and(|worker| worker.directory == self.config.maintenance_dir)
+    }
+
+    fn accepts_worker_query(&self, query: &research::Query) -> bool {
+        use research::{Query, Reply};
+        if !self.worker_ready() || !query.valid_worker_request() {
+            return false;
+        }
+        let current = self.read_result.as_ref().filter(|r| r.screen == self.page);
+        match (self.page, query) {
+            (Page::Backup, Query::Backups { .. }) => true,
+            (Page::Backup, Query::Inspect { id }) => {
+                matches!(current.map(|r| &r.reply), Some(Reply::Backups(page))
+                    if page.items.iter().any(|entry| &entry.backup_id == id))
+            }
+            (Page::Evidence, Query::Manifest { id, root, preview })
+                if id == &self.manifest && root == &self.root =>
+            {
+                preview.as_ref().is_none_or(|expected| {
+                    matches!(current.map(|r| (&r.query, &r.reply)),
+                        Some((Query::Manifest { id: prior, root: parent, .. }, Reply::Preview(plan)))
+                            if id == prior && root == parent && *expected == plan.expected())
+                })
+            }
+            _ => false,
+        }
+    }
+
     fn read(&mut self, query: research::Query) -> Task<Message> {
+        if query.needs_worker() && !self.accepts_worker_query(&query) {
+            return Task::none();
+        }
         if let research::Query::Verify { key, expected } = &query
             && (!self.listed_file(key)
                 || self.evidence_key.as_ref() != Some(key)
@@ -680,6 +726,7 @@ impl App {
                             | Page::Duplicates
                             | Page::Audit
                             | Page::Evidence
+                            | Page::Backup
                     )
                     && self.activity.is_none() =>
             {
@@ -709,6 +756,24 @@ impl App {
                     self.clear_reads();
                     self.library_choice = Some(alias);
                 }
+                Task::none()
+            }
+            Message::Ui(edit @ (Ui::EditManifest(_) | Ui::EditRoot(_)))
+                if self.page == Page::Evidence && self.activity.is_none() =>
+            {
+                match edit {
+                    Ui::EditManifest(input) => self.manifest = input.trim().into(),
+                    Ui::EditRoot(input) => self.root = input.trim().into(),
+                    _ => unreachable!(),
+                }
+                if self.read_result.as_ref().is_some_and(|result| {
+                    result.screen == Page::Evidence
+                        && matches!(result.query, research::Query::Manifest { .. })
+                }) {
+                    self.read_result = None;
+                    self.read_back.clear();
+                }
+                self.read_problem = None;
                 Task::none()
             }
             Message::Ui(Ui::SelectEvidence(key))
@@ -757,6 +822,7 @@ impl App {
                         | Page::Duplicates
                         | Page::Audit
                         | Page::Evidence
+                        | Page::Backup
                 ) =>
             {
                 self.read(query)
@@ -913,6 +979,7 @@ impl App {
                     Field::User => &mut self.draft.user,
                     Field::Groups => &mut self.draft.groups,
                     Field::Proxy => &mut self.draft.proxy,
+                    Field::Maintenance => &mut self.draft.maintenance_dir,
                 } = value;
                 Task::none()
             }

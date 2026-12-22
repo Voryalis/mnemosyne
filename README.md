@@ -298,7 +298,7 @@ The desktop runs a local read-only Java session. Browse collections, search refe
 
 ### Development build
 
-The [desktop work in progress](https://github.com/Voryalis/mnemosyne/issues/16) connects once on launch when a profile already has an approved JAR and saved library routes. To opt out, choose **Settings → Use manual start → Save settings**. **Library audit** flags missing titles, authors and dates in pages of 20. **Evidence archives** compares a standalone Zotero file with a trusted SHA-256. Full archive and index checks still use the maintenance worker.
+The [desktop work in progress](https://github.com/Voryalis/mnemosyne/issues/16) connects once on launch when a profile already has an approved JAR and saved library routes. To opt out, choose **Settings → Use manual start → Save settings**. **Library audit** flags missing titles, authors and dates in pages of 20. **Evidence archives** compares a standalone Zotero file with a trusted SHA-256. For a reviewed archive, set an existing private maintenance directory in Settings and reconnect. The bundled Python worker can preview a staged manifest, verify its files and compliance index, and inspect backups for the selected library. The desktop cannot apply plans or restore backups.
 
 ### Try the Linux desktop preview
 

@@ -1,3 +1,4 @@
+mod archive;
 mod maintenance;
 use crate::{
     Activity, App, Page, Ui,
@@ -170,8 +171,10 @@ pub(super) fn workspace(app: &App, t: Tokens) -> Element<'_, Ui> {
                     action("Duplicate scan", t, Some(Ui::Navigate(Page::Duplicates))),
                 ].spacing(8).wrap()),
             Page::Evidence => content.push(picker)
-                .push(text("Compare one standalone Zotero file with a trusted SHA-256 from your reviewed manifest. The archive and compliance index are outside this check.").size(theme::TEXT).color(t.secondary))
-                .push(primary_action("Browse standalone files", t, enabled.then_some(Ui::Read(Query::Standalone{start:0})))),
+                .push(archive::controls(app, t, enabled))
+                .push(text("Single file check").size(theme::TEXT))
+                .push(action("Browse standalone files", t, enabled.then_some(Ui::Read(Query::Standalone{start:0})))),
+            Page::Backup => content.push(picker).push(archive::controls(app, t, enabled)),
             Page::Duplicates => content.push(picker).push(action(
                 "Scan first 100 references",
                 t,
@@ -294,6 +297,26 @@ fn research_result<'a>(
         Reply::References(page) if app.page == Page::Audit => {
             rows = maintenance::audit(page, query.start(), t, enabled);
             ("Metadata review", None)
+        }
+        Reply::Backups(page) => {
+            rows = archive::backups(page, query.start(), t, enabled);
+            ("Private backups", None)
+        }
+        Reply::Inspection(entry) => {
+            rows = archive::inspection(entry, t);
+            ("Backup summary", None)
+        }
+        Reply::Preview(plan) => {
+            rows = archive::preview(plan, app, t, enabled);
+            ("Reviewed manifest", None)
+        }
+        Reply::Archive(report) => {
+            rows = archive::verified(report, t);
+            ("Archive verification", None)
+        }
+        Reply::ChangedManifest => {
+            rows = rows.push(text("The response differs from the preview. Review the current manifest again.").color(t.error));
+            ("Verification incomplete", None)
         }
         Reply::Standalone(page) => {
             rows = maintenance::files(app, page, t, enabled);
@@ -720,7 +743,9 @@ fn research_result<'a>(
         };
         rows = column![navigation(), rows].spacing(2);
         let repeat_controls = match reply {
-            Reply::Detail(_) | Reply::BibTeX(_) | Reply::Verification(_) => false,
+            Reply::Detail(_) | Reply::BibTeX(_) | Reply::Verification(_) | Reply::Inspection(_) => {
+                false
+            }
             Reply::Attachment(doc) => {
                 doc.chunk.text.len() > 350 || doc.chunk.text.lines().count() > 6
             }

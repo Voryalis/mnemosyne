@@ -254,13 +254,9 @@ fn content(app: &App, t: Tokens, layout: Layout) -> Element<'_, Ui> {
         Page::Diagnostics => diagnostics(app, t),
         Page::Settings => settings(app, t, layout),
         Page::Setup => environment_setup(app, t),
-        Page::Research | Page::Audit | Page::Duplicates | Page::Evidence => {
+        Page::Research | Page::Audit | Page::Duplicates | Page::Evidence | Page::Backup => {
             research_view::workspace(app, t)
         }
-        Page::Backup => unavailable(
-            "Use MCP to list private backups, preview recovery and confirm eligible restorations.",
-            t,
-        ),
     };
     let max_width = match app.page {
         Page::Overview => 840,
@@ -470,14 +466,6 @@ fn connections(app: &App, t: Tokens) -> Element<'_, Ui> {
     )
 }
 
-fn unavailable(message: &str, t: Tokens) -> Element<'_, Ui> {
-    panel(
-        "Desktop controls unavailable",
-        container(text(message).size(theme::TEXT).color(t.secondary)).padding(12),
-        t,
-    )
-}
-
 fn diagnostics(app: &App, t: Tokens) -> Element<'_, Ui> {
     let (code, detail, color) = if let Some(problem) = app.problem {
         let code = serde_json::to_value(problem)
@@ -609,6 +597,12 @@ fn settings(app: &App, t: Tokens, layout: Layout) -> Element<'_, Ui> {
             app.draft.proxy.as_str(),
             Field::Proxy,
         ),
+        (
+            "Maintenance",
+            "Optional private directory, e.g. /home/me/maintenance",
+            app.draft.maintenance_dir.as_str(),
+            Field::Maintenance,
+        ),
     ];
     let inputs = fields.into_iter().fold(
         Column::new().spacing(8),
@@ -639,9 +633,12 @@ fn settings(app: &App, t: Tokens, layout: Layout) -> Element<'_, Ui> {
         && app.draft.jar == app.config.jar
         && app.draft.user == app.config.user
         && app.draft.groups == app.config.groups
-        && app.draft.proxy == app.config.proxy;
+        && app.draft.proxy == app.config.proxy
+        && app.draft.maintenance_dir == app.config.maintenance_dir;
     let mut details = column![
         inputs,
+        text("For archive checks and backups, enter an existing private directory you own (0700). Save and reconnect to use the bundled worker. Leave blank to disable it.")
+            .size(theme::SMALL).color(t.secondary),
         text("Leave Proxy empty for direct HTTPS unless set at launch. For a proxy, enter a host and port such as socks5h://127.0.0.1:1080 or http://127.0.0.1:8080. Omit credentials.")
             .size(theme::SMALL).color(t.secondary),
         row![
