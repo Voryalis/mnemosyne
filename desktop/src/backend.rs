@@ -410,7 +410,9 @@ impl Client {
 
     async fn tool_data(&mut self, name: &str, arguments: Value) -> Result<Value, Problem> {
         let deadline = match name {
-            "verify_evidence_archive" | "plan_evidence_archive" | "list_backups"
+            "verify_evidence_archive"
+            | "plan_evidence_archive"
+            | "list_backups"
             | "inspect_backup" => Duration::from_secs(155),
             _ => REQUEST_TIMEOUT,
         };
@@ -589,9 +591,7 @@ mod tests {
                 expected: "a".repeat(64),
             },
             Query::Backups { start: 0 },
-            Query::Inspect {
-                id: "a".repeat(32),
-            },
+            Query::Inspect { id: "a".repeat(32) },
             Query::Manifest {
                 id: "b".repeat(32),
                 root: key.into(),

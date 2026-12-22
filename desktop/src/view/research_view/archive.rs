@@ -29,7 +29,10 @@ pub(super) fn controls(app: &App, t: Tokens, enabled: bool) -> Column<'_, Ui> {
     }
     if app.page == Page::Backup {
         return body
-            .push(text("Inspect backups for this library without restoring records.").size(theme::TEXT))
+            .push(
+                text("Inspect backups for this library without restoring records.")
+                    .size(theme::TEXT),
+            )
             .push(primary_action(
                 "List backups",
                 t,
@@ -80,11 +83,21 @@ fn line(value: String, t: Tokens) -> iced::widget::Text<'static> {
         .wrapping(text::Wrapping::WordOrGlyph)
 }
 
-pub(super) fn backups(page: &Backups, start: usize, t: Tokens, enabled: bool) -> Column<'static, Ui> {
+pub(super) fn backups(
+    page: &Backups,
+    start: usize,
+    t: Tokens,
+    enabled: bool,
+) -> Column<'static, Ui> {
     let range = if page.items.is_empty() {
         "No backups on this page.".into()
     } else {
-        format!("{}–{} of {} backups", start + 1, start + page.items.len(), page.total)
+        format!(
+            "{}–{} of {} backups",
+            start + 1,
+            start + page.items.len(),
+            page.total
+        )
     };
     let mut rows = column![line(range, t)].spacing(6);
     for (i, entry) in page.items.iter().enumerate() {
@@ -94,9 +107,11 @@ pub(super) fn backups(page: &Backups, start: usize, t: Tokens, enabled: bool) ->
             action(
                 "Inspect",
                 t,
-                enabled.then(|| Ui::Read(Query::Inspect {
-                    id: entry.backup_id.clone(),
-                })),
+                enabled.then(|| {
+                    Ui::Read(Query::Inspect {
+                        id: entry.backup_id.clone(),
+                    })
+                }),
             ),
             i,
             t,
@@ -107,7 +122,9 @@ pub(super) fn backups(page: &Backups, start: usize, t: Tokens, enabled: bool) ->
 
 fn timestamp(seconds: u64) -> String {
     use std::time::{SystemTime, UNIX_EPOCH};
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
     match now.as_secs().checked_sub(seconds) {
         Some(0..=59) => "just now".into(),
         Some(s) if s < 3600 => format!("{} min ago", s / 60),
@@ -121,15 +138,22 @@ pub(super) fn inspection(entry: &Inspection, t: Tokens) -> Column<'static, Ui> {
     let record = &entry.backup;
     let summary = serde_json::to_string_pretty(&entry.summary).unwrap_or_default();
     let mut rows = column![
-        line(format!("{}  ·  {}", record.kind, timestamp(record.created_at_unix)), t),
+        line(
+            format!("{}  ·  {}", record.kind, timestamp(record.created_at_unix)),
+            t
+        ),
         line(record.backup_id.clone(), t),
-        line(format!("Created at Unix time {}", record.created_at_unix), t),
+        line(
+            format!("Created at Unix time {}", record.created_at_unix),
+            t
+        ),
     ]
     .spacing(8);
     let mut chars = summary.chars();
     let excerpt = chars.by_ref().take(8192).collect::<String>();
     if chars.next().is_some() {
-        rows = rows.push(text("Showing the first 8,192 characters of the summary.").size(theme::SMALL));
+        rows = rows
+            .push(text("Showing the first 8,192 characters of the summary.").size(theme::SMALL));
     }
     rows.push(line(excerpt, t).font(iced::Font::MONOSPACE))
 }
@@ -141,32 +165,46 @@ pub(super) fn preview<'a>(
     enabled: bool,
 ) -> Column<'a, Ui> {
     let mut rows = column![
-        line(format!("Collection {}  ·  Index in {}", plan.parent, plan.index), t),
+        line(
+            format!("Collection {}  ·  Index in {}", plan.parent, plan.index),
+            t
+        ),
         line(format!("Plan SHA-256  {}", plan.plan_sha256), t),
     ]
     .spacing(8);
     for file in &plan.evidence {
         rows = rows
             .push(heading(&file.title, 15).wrapping(text::Wrapping::WordOrGlyph))
-            .push(line(format!("{}  ·  {}", file.activity, file.collection), t))
-            .push(line(format!("{}  ·  {} bytes", file.filename, file.bytes), t))
+            .push(line(
+                format!("{}  ·  {}", file.activity, file.collection),
+                t,
+            ))
+            .push(line(
+                format!("{}  ·  {} bytes", file.filename, file.bytes),
+                t,
+            ))
             .push(line(file.sha256.clone(), t));
     }
     rows.push(primary_action(
         "Verify archive and index",
         t,
-        (enabled && app.worker_ready()).then(|| Ui::Read(Query::Manifest {
-            id: app.manifest.clone(),
-            root: app.root.clone(),
-            preview: Some(plan.expected()),
-        })),
+        (enabled && app.worker_ready()).then(|| {
+            Ui::Read(Query::Manifest {
+                id: app.manifest.clone(),
+                root: app.root.clone(),
+                preview: Some(plan.expected()),
+            })
+        }),
     ))
 }
 
 pub(super) fn verified(report: &Verified, t: Tokens) -> Column<'static, Ui> {
     let mut rows = column![
         heading("Stored files and compliance index verified", 16).color(t.success),
-        line(format!("{} files  ·  Index {}", report.items.len(), report.index), t),
+        line(
+            format!("{} files  ·  Index {}", report.items.len(), report.index),
+            t
+        ),
         line(format!("Plan SHA-256  {}", report.plan_sha256), t),
     ]
     .spacing(8);

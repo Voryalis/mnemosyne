@@ -3,7 +3,10 @@ use serde::Deserialize;
 use serde_json::{Value, from_value};
 
 pub fn valid_id(id: &str) -> bool {
-    id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    id.len() == 32
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -57,7 +60,10 @@ pub struct Backup {
 impl Backup {
     fn valid(&self) -> bool {
         valid_id(&self.backup_id)
-            && matches!(self.kind.as_str(), "merge" | "notes" | "evidence" | "recovery")
+            && matches!(
+                self.kind.as_str(),
+                "merge" | "notes" | "evidence" | "recovery"
+            )
     }
 }
 
@@ -80,7 +86,11 @@ impl Preview {
     pub fn expected(&self) -> Expected {
         Expected {
             plan: self.plan_sha256.clone(),
-            files: self.evidence.iter().map(|item| item.sha256.clone()).collect(),
+            files: self
+                .evidence
+                .iter()
+                .map(|item| item.sha256.clone())
+                .collect(),
         }
     }
 }
@@ -111,7 +121,10 @@ pub struct Stored {
 
 pub fn parse(query: &Query, data: Value) -> Result<Reply, serde_json::Error> {
     let invalid = || serde::de::Error::custom("Unexpected maintenance result");
-    if !query.valid_worker_request() || data["diagnosticsVersion"] != 1 || data.get("error").is_some() {
+    if !query.valid_worker_request()
+        || data["diagnosticsVersion"] != 1
+        || data.get("error").is_some()
+    {
         return Err(invalid());
     }
     match query {
@@ -128,7 +141,8 @@ pub fn parse(query: &Query, data: Value) -> Result<Reply, serde_json::Error> {
         }
         Query::Inspect { id } => {
             let entry: Inspection = from_value(data)?;
-            if entry.backup.backup_id != *id || !entry.backup.valid() || !entry.summary.is_object() {
+            if entry.backup.backup_id != *id || !entry.backup.valid() || !entry.summary.is_object()
+            {
                 return Err(invalid());
             }
             Ok(Reply::Inspection(entry))
@@ -156,14 +170,19 @@ pub fn parse(query: &Query, data: Value) -> Result<Reply, serde_json::Error> {
             if !valid_item_key(&archive.index)
                 || archive.items.is_empty()
                 || archive.items.len() > 20
-                || archive.items.iter().any(|file| {
-                    !valid_item_key(&file.key) || !valid_digest(&file.sha256)
-                })
+                || archive
+                    .items
+                    .iter()
+                    .any(|file| !valid_item_key(&file.key) || !valid_digest(&file.sha256))
             {
                 return Err(invalid());
             }
             if archive.plan_sha256 != expected.plan
-                || archive.items.iter().map(|file| &file.sha256).ne(&expected.files)
+                || archive
+                    .items
+                    .iter()
+                    .map(|file| &file.sha256)
+                    .ne(&expected.files)
             {
                 return Ok(Reply::ChangedManifest);
             }
@@ -218,9 +237,15 @@ mod tests {
             "items":[{"key":"ATTACH01","sha256":"b".repeat(64)}],
             "index":"INDEX001","planSha256":"a".repeat(64),"diagnosticsVersion":1
         });
-        assert!(matches!(parse(&verify, result.clone()), Ok(Reply::Archive(_))));
+        assert!(matches!(
+            parse(&verify, result.clone()),
+            Ok(Reply::Archive(_))
+        ));
         result["items"][0]["sha256"] = json!("d".repeat(64));
-        assert!(matches!(parse(&verify, result.clone()), Ok(Reply::ChangedManifest)));
+        assert!(matches!(
+            parse(&verify, result.clone()),
+            Ok(Reply::ChangedManifest)
+        ));
         result["index"] = json!("");
         assert!(parse(&verify, result).is_err());
     }

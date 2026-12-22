@@ -315,7 +315,10 @@ fn research_result<'a>(
             ("Archive verification", None)
         }
         Reply::ChangedManifest => {
-            rows = rows.push(text("The response differs from the preview. Review the current manifest again.").color(t.error));
+            rows = rows.push(
+                text("The response differs from the preview. Review the current manifest again.")
+                    .color(t.error),
+            );
             ("Verification incomplete", None)
         }
         Reply::Standalone(page) => {

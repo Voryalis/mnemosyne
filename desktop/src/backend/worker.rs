@@ -61,6 +61,79 @@ mod tests {
     use std::os::unix::fs::symlink;
 
     #[test]
+    fn embedded_worker_scopes_backups_and_rechecks_manifest_bytes() {
+        use crate::research::{Query, Reply};
+        use serde_json::{Value, json};
+        use std::{io::Write, process::Stdio};
+
+        let root = tempfile::tempdir().unwrap();
+        let state = root.path();
+        fs::set_permissions(state, fs::Permissions::from_mode(0o700)).unwrap();
+        let bundle = Bundle::prepare(state.to_str().unwrap().into()).unwrap();
+        let run = |query: &Query| {
+            let (operation, args) = query.call("group:42");
+            let input = json!({
+                "library": "/groups/42", "operation": operation, "state": state,
+                "args": args, "allowWrite": false
+            });
+            let mut child = std::process::Command::new("python3")
+                .env_clear()
+                .env("PATH", std::env::var_os("PATH").unwrap())
+                .arg("-IB")
+                .arg(bundle.scripts.path().join("zotero_mcp.py"))
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut stdin = child.stdin.take().unwrap();
+            stdin.write_all(input.to_string().as_bytes()).unwrap();
+            drop(stdin);
+            let output = child.wait_with_output().unwrap();
+            assert!(output.status.success());
+            let data: Value = serde_json::from_slice(&output.stdout).unwrap();
+            Reply::parse(query, data)
+        };
+        let list = Query::Backups { start: 0 };
+        let Reply::Backups(empty) = run(&list).unwrap() else {
+            panic!()
+        };
+        assert_eq!(empty.total, 0);
+        let id = "a".repeat(32);
+        for (name, library) in [(&id, "/groups/42"), (&"b".repeat(32), "/groups/43")] {
+            let record = json!({
+                "library": library, "kind": "notes", "created": 123, "summary": {"groups":[]}
+            });
+            let path = state.join("backups").join(format!("{name}.json"));
+            fs::write(path, record.to_string()).unwrap();
+        }
+        let Reply::Backups(page) = run(&list).unwrap() else {
+            panic!()
+        };
+        assert_eq!(page.total, 1);
+        assert_eq!(page.items[0].backup_id, id);
+        assert!(run(&Query::Inspect { id: id.clone() }).is_ok());
+        assert!(run(&Query::Inspect { id: "b".repeat(32) }).is_err());
+
+        let staged = state.join("evidence").join(&id);
+        config::private_directory(&staged).unwrap();
+        let manifest = json!([{
+            "file":"file.txt", "title":"Test", "activity":"Review", "category":"compliance",
+            "sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        }]);
+        fs::write(staged.join("manifest.json"), manifest.to_string()).unwrap();
+        let file = staged.join("file.txt");
+        fs::write(&file, "abc").unwrap();
+        let preview = Query::Manifest {
+            id,
+            root: "ROOT0001".into(),
+            preview: None,
+        };
+        assert!(matches!(run(&preview), Ok(Reply::Preview(_))));
+        fs::write(file, "changed").unwrap();
+        assert!(run(&preview).is_err());
+    }
+
+    #[test]
     fn refuses_missing_shared_and_symlinked_state() {
         let root = tempfile::tempdir().unwrap();
         let state = root.path().join("state");
