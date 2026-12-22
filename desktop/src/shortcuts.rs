@@ -47,6 +47,7 @@ fn shortcut(key: Key<&str>, modifiers: Modifiers) -> Option<Ui> {
     match (key, modifiers.shift()) {
         (Key::Character("o" | "O"), true) => Some(Ui::ScanEnvironment),
         (_, true) => None,
+        (Key::Named(Named::ArrowLeft), false) => Some(Ui::BackToResults),
         (Key::Named(Named::ArrowDown), false) => Some(Ui::MovePage(true)),
         (Key::Named(Named::ArrowUp), false) => Some(Ui::MovePage(false)),
         (Key::Character("t" | "T"), false) => Some(Ui::CycleTheme),
@@ -183,5 +184,26 @@ impl Widget<Ui, Theme, Renderer> for ShortcutFilter<'_> {
         self.0.as_widget_mut().update(
             tree, event, layout, cursor, renderer, clipboard, shell, viewport,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_alt_left_returns_to_the_previous_result() {
+        let left = Key::Named(Named::ArrowLeft);
+        assert!(matches!(
+            shortcut(left.clone(), Modifiers::ALT),
+            Some(Ui::BackToResults)
+        ));
+        for mods in [
+            Modifiers::empty(),
+            Modifiers::CTRL,
+            Modifiers::ALT | Modifiers::SHIFT,
+        ] {
+            assert!(shortcut(left.clone(), mods).is_none());
+        }
     }
 }

@@ -36,6 +36,7 @@ pub enum Problem {
     Exited,
     ZoteroDiscovery,
     ReadTool,
+    AttachmentRead,
 }
 
 impl Problem {
@@ -61,6 +62,9 @@ impl Problem {
             }
             Self::Protocol => "The backend returned an invalid or unsupported MCP response.",
             Self::Exited => "The owned Java process has exited. Start it again from Connections.",
+            Self::AttachmentRead => {
+                "Could not read the attachment. Check that the file is synced, accessible and no larger than 25 MiB."
+            }
             Self::ReadTool => {
                 "The backend could not complete the read. Check library permissions and try again."
             }
