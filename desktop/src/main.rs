@@ -106,6 +106,8 @@ enum Ui {
     CopyKeyPage,
     SelectLibrary(String),
     CycleLibrary,
+    SelectEvidence(String),
+    EditDigest(String),
     EditSearch(String),
     FocusSearch,
     Search,
@@ -114,6 +116,7 @@ enum Ui {
     CopyResearch(String),
     CopyBibTeX,
     MovePage(bool),
+    ToggleManualStart,
     ChooseTheme(Preference),
     CycleTheme,
     Edit(Field, String),
@@ -178,6 +181,7 @@ struct App {
     mode: iced::theme::Mode,
     jar_present: Option<bool>,
     packaged_jar: Option<PathBuf>,
+    launch_pending: bool,
     check_after_start: bool,
     client: Option<Client>,
     activity: Option<Activity>,
@@ -185,6 +189,8 @@ struct App {
     discovery: Option<bool>,
     libraries: Vec<Library>,
     library_choice: Option<String>,
+    evidence_key: Option<String>,
+    digest: String,
     search_input: String,
     read_result: Option<ReadResult>,
     read_back: Vec<ReadResult>,
@@ -234,6 +240,7 @@ impl App {
             ),
         };
         let mut app = Self {
+            launch_pending: config.connect_on_launch(),
             draft: config.clone(),
             config,
             config_path: path,
@@ -502,7 +509,19 @@ impl App {
             .filter(|r| r.screen == self.page && r.query.is_text())
     }
 
+    fn listed_file(&self, key: &str) -> bool {
+        matches!(&self.read_result,
+            Some(ReadResult {screen: Page::Evidence, reply: research::Reply::Standalone(page), ..})
+                if self.page == Page::Evidence && page.items.iter().any(|file| file.key == key && file.verifiable()))
+    }
+
+    fn clear_evidence(&mut self) {
+        self.evidence_key = None;
+        self.digest.clear();
+    }
+
     fn clear_reads(&mut self) {
+        self.clear_evidence();
         self.show_reader_tools = false;
         self.library_choice = None;
         self.read_result = None;
@@ -511,6 +530,14 @@ impl App {
     }
 
     fn read(&mut self, query: research::Query) -> Task<Message> {
+        if let research::Query::Verify { key, expected } = &query
+            && (!self.listed_file(key)
+                || self.evidence_key.as_ref() != Some(key)
+                || expected != self.digest.trim()
+                || !research::valid_digest(expected))
+        {
+            return Task::none();
+        }
         let Some(library) = self.library_choice.clone() else {
             return Task::none();
         };
@@ -648,7 +675,11 @@ impl App {
                 if (self.current_text().is_none() || self.show_reader_tools)
                     && matches!(
                         self.page,
-                        Page::Libraries | Page::Research | Page::Duplicates
+                        Page::Libraries
+                            | Page::Research
+                            | Page::Duplicates
+                            | Page::Audit
+                            | Page::Evidence
                     )
                     && self.activity.is_none() =>
             {
@@ -680,6 +711,26 @@ impl App {
                 }
                 Task::none()
             }
+            Message::Ui(Ui::SelectEvidence(key))
+                if self.activity.is_none() && self.listed_file(&key) =>
+            {
+                self.digest.clear();
+                self.evidence_key = Some(key);
+                self.read_problem = None;
+                Task::none()
+            }
+            Message::Ui(Ui::EditDigest(value))
+                if self.page == Page::Evidence
+                    && self.evidence_key.is_some()
+                    && self.activity.is_none() =>
+            {
+                self.digest = if value.len() <= 256 {
+                    value
+                } else {
+                    String::new()
+                };
+                Task::none()
+            }
             Message::Ui(Ui::EditSearch(value)) if self.activity.is_none() && value.len() <= 512 => {
                 self.search_input = value;
                 Task::none()
@@ -701,7 +752,11 @@ impl App {
             Message::Ui(Ui::Read(query))
                 if matches!(
                     self.page,
-                    Page::Libraries | Page::Research | Page::Duplicates
+                    Page::Libraries
+                        | Page::Research
+                        | Page::Duplicates
+                        | Page::Audit
+                        | Page::Evidence
                 ) =>
             {
                 self.read(query)
@@ -746,6 +801,7 @@ impl App {
                 }
                 match result {
                     Ok(reply) if self.client.is_some() => {
+                        self.clear_evidence();
                         let new_search = matches!(query, research::Query::Search { start: 0, .. });
                         let previous = self.read_result.take().filter(|item| item.screen == screen);
                         if query.is_text()
@@ -860,7 +916,13 @@ impl App {
                 } = value;
                 Task::none()
             }
+            Message::Ui(Ui::ToggleManualStart) => {
+                self.draft.manual_start = !self.draft.manual_start;
+                self.settings_message = Some("Save settings to apply the startup preference.");
+                Task::none()
+            }
             Message::Ui(Ui::Save) => {
+                self.launch_pending = false;
                 if let Err(message) = self.draft.validate() {
                     self.settings_message = Some(message);
                     return Task::none();
@@ -916,12 +978,23 @@ impl App {
             Message::Ui(Ui::Probe) => self.probe(),
             Message::Probed(present) => {
                 self.probing = false;
+                // Only the initial probe may connect. Rescans and saves must never
+                // restart a stopped, failed or canceled session.
+                let launch = std::mem::take(&mut self.launch_pending);
                 if std::mem::take(&mut self.probe_pending) {
                     self.probe()
                 } else {
                     self.jar_present = Some(present);
                     if present && self.problem == Some(Problem::JarMissing) {
                         self.problem = None;
+                    }
+                    if launch
+                        && present
+                        && !self.closing
+                        && self.activity.is_none()
+                        && self.client.is_none()
+                    {
+                        return self.update(Message::Ui(Ui::Connect));
                     }
                     Task::none()
                 }
@@ -931,6 +1004,7 @@ impl App {
                 Task::none()
             }
             Message::Ui(Ui::StartStop) if self.activity.is_none() && !self.closing => {
+                self.launch_pending = false;
                 if self.client.is_some() {
                     self.stop()
                 } else if self.needs_setup() {
@@ -1314,6 +1388,51 @@ mod tests {
     }
 
     #[test]
+    fn changing_file_or_library_discards_the_expected_digest() {
+        let query = research::Query::Standalone { start: 0 };
+        let reply = research::Reply::parse(
+            &query,
+            serde_json::json!({"items":[
+                {"key":"ATTACH01","linkMode":"imported_file"},
+                {"key":"ATTACH02","linkMode":"imported_url"},
+                {"key":"ATTACH03","linkMode":"linked_file"}
+            ]}),
+        )
+        .unwrap();
+        let mut app = App {
+            page: Page::Evidence,
+            libraries: ["group:42", "group:43"]
+                .map(|alias| Library {
+                    alias: alias.into(),
+                    name: "Study".into(),
+                    read: true,
+                    write: false,
+                })
+                .into(),
+            library_choice: Some("group:42".into()),
+            read_result: Some(ReadResult {
+                screen: Page::Evidence,
+                query,
+                reply,
+                offsets: vec![],
+            }),
+            ..App::default()
+        };
+        let _ = app.update(Message::Ui(Ui::SelectEvidence("ATTACH03".into())));
+        assert!(app.evidence_key.is_none());
+        for key in ["ATTACH01", "ATTACH02"] {
+            let _ = app.update(Message::Ui(Ui::SelectEvidence(key.into())));
+            assert_eq!(app.evidence_key.as_deref(), Some(key));
+            assert!(app.digest.is_empty());
+            let _ = app.update(Message::Ui(Ui::EditDigest("a".repeat(64))));
+            assert_eq!(app.digest.len(), 64);
+        }
+        let _ = app.update(Message::Ui(Ui::CycleLibrary));
+        assert_eq!(app.library_choice.as_deref(), Some("group:43"));
+        assert!(app.read_result.is_none() && app.evidence_key.is_none() && app.digest.is_empty());
+    }
+
+    #[test]
     fn unreadable_library_cannot_be_selected() {
         let mut app = App {
             libraries: vec![Library {
@@ -1459,6 +1578,50 @@ mod tests {
         assert_eq!((&*app.config.user, &*app.config.groups), ("42", "100"));
         assert_eq!((&*app.draft.user, &*app.draft.groups), ("auto", "auto"));
         assert!(app.saving.is_none());
+    }
+
+    #[test]
+    fn launch_connects_once_and_never_retries_after_failure_or_stop() {
+        let mut app = App {
+            config: Config {
+                jar: "/approved.jar".into(),
+                groups: "42".into(),
+                ..Config::default()
+            },
+            launch_pending: true,
+            ..App::default()
+        };
+        let _ = app.update(Message::Probed(true));
+        assert!(app.activity == Some(Activity::Starting) && app.check_after_start);
+        let _ = app.update(Message::Started(Err(Problem::CredentialsUnavailable)));
+        let _ = app.update(Message::Probed(true));
+        assert!(app.activity.is_none() && !app.check_after_start);
+        assert_eq!(app.problem, Some(Problem::CredentialsUnavailable));
+        let _ = app.update(Message::Ui(Ui::Connect));
+        let _ = app.update(Message::Ui(Ui::StartStop));
+        let _ = app.update(Message::Started(Err(Problem::Canceled)));
+        let _ = app.update(Message::Probed(true));
+        assert!(app.activity.is_none() && !app.check_after_start);
+    }
+
+    #[test]
+    fn missing_jar_and_close_consume_launch_intent() {
+        for closing in [false, true] {
+            let mut app = App {
+                config: Config {
+                    jar: "/approved.jar".into(),
+                    groups: "42".into(),
+                    ..Config::default()
+                },
+                launch_pending: true,
+                closing,
+                ..App::default()
+            };
+            let _ = app.update(Message::Probed(closing));
+            assert!(!app.launch_pending && app.activity.is_none());
+            let _ = app.update(Message::Probed(true));
+            assert!(app.activity.is_none());
+        }
     }
 
     #[test]

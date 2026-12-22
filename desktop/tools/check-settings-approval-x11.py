@@ -37,8 +37,17 @@ print(json.dumps({
         "serverInfo": {"name": "MNEMOSYNE", "version": "0.1.0"}
     }
 }), flush=True)
-for _ in sys.stdin:
-    pass
+for line in sys.stdin:
+    call = json.loads(line)
+    if "id" not in call:
+        continue
+    assert call["method"] == "tools/call" and call["params"]["name"] == "refresh_libraries"
+    data = {"discoveryStatus": "ok", "libraryDetails": [
+        {"alias": "group:42", "name": "Fixture", "read": True, "write": False}
+    ]}
+    print(json.dumps({"jsonrpc": "2.0", "id": call["id"],
+                      "result": {"structuredContent": data}}), flush=True)
+    path.with_suffix(".discovered").touch()
 path.with_suffix(".stopped").touch()
 '''
 
@@ -56,7 +65,7 @@ def exercise(binary):
         fixture = root / "java"
         fixture.write_text(FIXTURE)
         fixture.chmod(0o700)
-        settings.write_text(json.dumps({"jar": str(approved), "groups": "42"}))
+        settings.write_text(json.dumps({"jar": str(approved), "groups": "42", "manual_start": True}))
         settings.chmod(0o600)
         env = isolated_environment(root)
         env.update(
@@ -140,6 +149,19 @@ def exercise(binary):
                     launches.with_suffix(".stopped").unlink()
                     print(f"Bundled JAR required approval and preserved {profile} routes.")
 
+                if profile == "fresh":
+                    with process([executable, "--display-backend", "x11"], env=first_env, cwd=cwd) as app:
+                        target = visible_window(app.pid, first_env)
+                        until(launches.with_suffix(".discovered").exists, "automatic library discovery")
+                        focus_window(target)
+                        key("alt+b")
+                        until(launches.with_suffix(".stopped").exists, "automatic session to stop")
+                        key("alt+j")
+                        time.sleep(0.5)
+                        if launches.read_text().splitlines() != [str(bundled)] * 2:
+                            raise AssertionError("Rechecking the JAR restarted a stopped session")
+                        print("Relaunch discovered libraries once and respected Stop.")
+
             command = [binary, "--display-backend", "x11"]
             with process(command, env=env) as desktop, process(command, env=env) as peer:
                 target = visible_window(desktop.pid, env)
@@ -158,6 +180,8 @@ def exercise(binary):
                     key("ctrl+a")
                     xdotool("type", "--clearmodifiers", "--delay", "40", str(path))
 
+                if launch_log():
+                    raise AssertionError("A manual profile started on launch")
                 key("alt+s")
                 enter_path(candidate)
                 # Config rejects a readable-by-others settings file even when run as root.

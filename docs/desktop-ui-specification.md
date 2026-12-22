@@ -17,7 +17,7 @@ MNEMOSYNE uses a compositor-managed window with a compact toolbar, sidebar, scro
 | Settings | Instant theme switching and editable JAR, library and proxy settings |
 | Status bar | Backend state, Zotero discovery state, access mode and desktop version |
 
-Alt+↑ and Alt+↓ navigate pages, Alt+T cycles themes and system mode, Alt+B opens Setup when configuration is missing or starts, cancels or stops the owned backend, Alt+R checks Zotero, Alt+J rechecks the JAR, Alt+S opens Settings and Alt+D opens Diagnostics. Tab and Shift+Tab move between available action buttons and inputs. Enter or Space activates a focused button. In Settings, Enter in a backend field saves the draft. Alt+O opens Environment setup, Alt+Shift+O rescans, and Alt+A prepares automatic routes for review while on that screen. Alt+M expands or collapses navigation at narrow widths. Alt+L cycles readable library choices on Libraries, Research and Duplicates. Ctrl+F opens Research and focuses its search field when readable libraries are available. Alt+Left returns to the preceding result on the current screen when a read is idle. Use the corresponding window controls if your compositor reserves a shortcut.
+Alt+↑ and Alt+↓ navigate pages, Alt+T cycles themes and system mode, Alt+B opens Setup when configuration is missing or starts, cancels or stops the owned backend, Alt+R checks Zotero, Alt+J rechecks the JAR, Alt+S opens Settings and Alt+D opens Diagnostics. Tab and Shift+Tab move between available action buttons and inputs. Enter or Space activates a focused button. In Settings, Enter in a backend field saves the draft. Alt+O opens Environment setup, Alt+Shift+O rescans, and Alt+A prepares automatic routes for review while on that screen. Alt+M expands or collapses navigation at narrow widths. Alt+L cycles readable library choices on Libraries, Research, Library audit, Duplicates and Evidence archives. Ctrl+F opens Research and focuses its search field when readable libraries are available. Alt+Left returns to the preceding result on the current screen when a read is idle. Use the corresponding window controls if your compositor reserves a shortcut.
 
 Acceptance requires an X11 or Wayland window with usable scrolling on resize, three visibly distinct palettes with the same UI geometry, legible state labels, visible field focus and a durable theme preference. The X11 smoke check covered keyboard entry and saving at 750 × 550, then displayed a synthetic connection failure in Diagnostics. Screen-reader behavior and compositor-specific shortcut conflicts need platform validation. Native compositor window borders, close actions and scaling remain platform-managed.
 
@@ -37,7 +37,7 @@ The [native UI review](desktop-ui-review.md) covers the v0.1.2 test build.
 
 ### Development branch · First use
 
-On Overview, review the path to the packaged JAR and select **Approve backend**. This saves the path and enables automatic library discovery. Select **Connect to Zotero** to start a read-only session. If the key is missing, use **Zotero key settings** to open Setup. Existing profiles keep their saved choices. Manual paths, specific library IDs and proxy settings remain available in Settings.
+On Overview, review the path to the packaged JAR and select **Approve backend**. This saves the path and enables automatic library discovery. Select **Connect to Zotero** to start a read-only session. If the key is missing, use **Zotero key settings** to open Setup. Saved profiles with a backend and library routes connect once at startup. Choose **Use manual start** and **Save settings** to disable this for later launches. Manual paths, specific library IDs and proxy settings remain available in Settings.
 
 Choose **Search** beside a library to search it, **Browse libraries** to view collections and references, or **Duplicate scan** to choose a library and scan the first 100 references. The desktop displays candidates without merging them.
 
@@ -66,3 +66,9 @@ The note reader requests plain text in chunks of up to 2,048 UTF-16 code units. 
 A Sway 1.10.1 headless run used native fractional Wayland at 1.25× and 1.5×. The same window resized through all eight target widths, the 520 × 400 minimum, and two wider return sizes. Each of the 11 screens rendered in all three themes at both scales. The test checked the actual logical and physical dimensions and captured a distinct rendered frame for each screen.
 
 At 520 × 400 logical pixels, reverse Tab revealed Save settings and Space saved an isolated profile under Xvfb and 1.25× native Wayland. The Wayland check covered all three palettes.
+
+
+## Read-only maintenance in the development build
+
+- **Library audit → Check references** shows missing titles, authors and dates on the current page. Use **Details** to inspect a finding, **Back** to return and **Next page** to continue. Each page contains up to 20 references. **Duplicate scan** opens the separate candidate search.
+- **Evidence archives → Browse standalone files** lists attachments for the selected library. Choose **Check file** on a stored file, paste its trusted SHA-256 and select **Compare**. The result shows both digests, the item key, filename and byte count. Linked files are ineligible. Full archive and index checks remain separate.

@@ -549,6 +549,11 @@ mod tests {
                 offset: 0,
             },
             Query::BibTeX { key: key.into() },
+            Query::Standalone { start: 0 },
+            Query::Verify {
+                key: key.into(),
+                expected: "a".repeat(64),
+            },
             Query::Duplicates,
         ];
         for (name, args) in queries

@@ -1,3 +1,4 @@
+mod maintenance;
 use crate::{
     Activity, App, Page, Ui,
     research::{ChildKind, Query, Reply, valid_item_key},
@@ -162,6 +163,15 @@ pub(super) fn workspace(app: &App, t: Tokens) -> Element<'_, Ui> {
                     )
                 }
             }
+            Page::Audit => content.push(picker)
+                .push(text("Check titles, authors and dates in batches of 20 references. Some item types may omit these fields.").size(theme::TEXT).color(t.secondary))
+                .push(row![
+                    primary_action("Check references", t, enabled.then_some(Ui::Read(Query::References{collection:None,start:0}))),
+                    action("Duplicate scan", t, Some(Ui::Navigate(Page::Duplicates))),
+                ].spacing(8).wrap()),
+            Page::Evidence => content.push(picker)
+                .push(text("Compare one standalone Zotero file with a trusted SHA-256 from your reviewed manifest. The archive and compliance index are outside this check.").size(theme::TEXT).color(t.secondary))
+                .push(primary_action("Browse standalone files", t, enabled.then_some(Ui::Read(Query::Standalone{start:0})))),
             Page::Duplicates => content.push(picker).push(action(
                 "Scan first 100 references",
                 t,
@@ -280,6 +290,25 @@ fn research_result<'a>(
                     .is_empty()
                     .then_some("No collections on this page."),
             )
+        }
+        Reply::References(page) if app.page == Page::Audit => {
+            rows = maintenance::audit(page, query.start(), t, enabled);
+            ("Metadata review", None)
+        }
+        Reply::Standalone(page) => {
+            rows = maintenance::files(app, page, t, enabled);
+            (
+                "Standalone attachments",
+                page.items
+                    .is_empty()
+                    .then_some("No standalone attachments on this page."),
+            )
+        }
+        Reply::Verification(check) => {
+            if let Query::Verify { key, expected } = query {
+                rows = maintenance::comparison(check, key, expected, t);
+            }
+            ("File integrity", None)
         }
         Reply::References(page) => {
             for (index, item) in page.items.iter().enumerate() {
@@ -691,7 +720,7 @@ fn research_result<'a>(
         };
         rows = column![navigation(), rows].spacing(2);
         let repeat_controls = match reply {
-            Reply::Detail(_) | Reply::BibTeX(_) => false,
+            Reply::Detail(_) | Reply::BibTeX(_) | Reply::Verification(_) => false,
             Reply::Attachment(doc) => {
                 doc.chunk.text.len() > 350 || doc.chunk.text.lines().count() > 6
             }

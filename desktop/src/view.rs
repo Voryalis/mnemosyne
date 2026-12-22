@@ -254,16 +254,9 @@ fn content(app: &App, t: Tokens, layout: Layout) -> Element<'_, Ui> {
         Page::Diagnostics => diagnostics(app, t),
         Page::Settings => settings(app, t, layout),
         Page::Setup => environment_setup(app, t),
-        Page::Research => research_view::workspace(app, t),
-        Page::Audit => unavailable(
-            "Desktop library health reporting is planned. Use MCP to inspect individual library records.",
-            t,
-        ),
-        Page::Duplicates => research_view::workspace(app, t),
-        Page::Evidence => unavailable(
-            "Use MCP to preview staged evidence and verify archive bytes, SHA-256 hashes and the compliance index.",
-            t,
-        ),
+        Page::Research | Page::Audit | Page::Duplicates | Page::Evidence => {
+            research_view::workspace(app, t)
+        }
         Page::Backup => unavailable(
             "Use MCP to list private backups, preview recovery and confirm eligible restorations.",
             t,
@@ -271,7 +264,7 @@ fn content(app: &App, t: Tokens, layout: Layout) -> Element<'_, Ui> {
     };
     let max_width = match app.page {
         Page::Overview => 840,
-        Page::Research | Page::Libraries | Page::Duplicates => 1180,
+        Page::Research | Page::Libraries | Page::Duplicates | Page::Audit | Page::Evidence => 1180,
         _ => 920,
     };
     let title = (app.page != Page::Overview).then(|| heading(app.page.title(), 24));
@@ -651,6 +644,11 @@ fn settings(app: &App, t: Tokens, layout: Layout) -> Element<'_, Ui> {
         inputs,
         text("Leave Proxy empty for direct HTTPS unless set at launch. For a proxy, enter a host and port such as socks5h://127.0.0.1:1080 or http://127.0.0.1:8080. Omit credentials.")
             .size(theme::SMALL).color(t.secondary),
+        row![
+            text(if app.draft.manual_start { "Connect manually on launch" } else { "Connect on launch with a saved backend and library routes" })
+                .size(theme::TEXT).width(Fill),
+            action(if app.draft.manual_start { "Use automatic start" } else { "Use manual start" }, t, Some(Ui::ToggleManualStart)),
+        ].align_y(Alignment::Center).spacing(8),
         text("Save to approve the backend for the next session. Manage your Zotero key in Setup.")
             .size(theme::SMALL)
             .color(t.secondary),

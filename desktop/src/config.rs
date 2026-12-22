@@ -46,6 +46,7 @@ pub struct Config {
     pub user: String,
     pub groups: String,
     pub proxy: String,
+    pub manual_start: bool,
 }
 
 pub fn config_path() -> Option<PathBuf> {
@@ -58,6 +59,12 @@ pub fn config_path() -> Option<PathBuf> {
 }
 
 impl Config {
+    pub fn connect_on_launch(&self) -> bool {
+        !self.manual_start
+            && !self.jar.is_empty()
+            && (!self.user.is_empty() || !self.groups.is_empty())
+    }
+
     pub fn load(path: &Path) -> io::Result<Self> {
         match check_private(path, false) {
             Ok(()) => {}
@@ -198,6 +205,25 @@ fn valid_proxy(proxy: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_saved_profile_with_routes_can_connect_on_launch() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("desktop/settings.json");
+        let mut config = Config::load(&path).unwrap();
+        assert!(!config.connect_on_launch());
+        config.groups = "auto".into();
+        assert!(!config.connect_on_launch());
+        config.jar = "/saved/backend.jar".into();
+        config.groups.clear();
+        assert!(!config.connect_on_launch());
+        config.user = "42".into();
+        assert!(config.connect_on_launch());
+        config.manual_start = true;
+        config.save_backend(&path).unwrap();
+        Config::save_theme(&path, Preference::System).unwrap();
+        assert!(!Config::load(&path).unwrap().connect_on_launch());
+    }
 
     #[test]
     fn defaults_to_nivoryth_and_persists_every_preference() {

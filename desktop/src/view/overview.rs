@@ -74,7 +74,7 @@ pub(super) fn overview(app: &App, t: Tokens) -> Element<'_, Ui> {
             .push(text("Review the local Java backend before using it. The desktop will request read access to your personal and group libraries.").size(15).color(t.secondary))
             .push(column![heading("Included backend", theme::TEXT),
                 text(path).size(theme::TEXT).font(iced::Font::MONOSPACE).wrapping(text::Wrapping::WordOrGlyph)].spacing(6))
-            .push(text("Approval saves this path and enables automatic library discovery. You choose when to connect.").size(theme::TEXT).color(t.secondary));
+            .push(text("Approval saves this path. Choose Connect to Zotero to start now. Future launches connect automatically unless you select manual start in Settings.").size(theme::TEXT).color(t.secondary));
         actions = actions
             .push(primary_action(
                 "Approve backend",
