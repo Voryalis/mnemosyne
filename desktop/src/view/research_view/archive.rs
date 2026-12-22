@@ -75,7 +75,7 @@ pub(super) fn controls(app: &App, t: Tokens, enabled: bool) -> Column<'_, Ui> {
     ))
 }
 
-fn line(value: String, t: Tokens) -> iced::widget::Text<'static> {
+fn line<'a>(value: String, t: Tokens) -> iced::widget::Text<'a> {
     text(value)
         .size(theme::TEXT)
         .color(t.secondary)
