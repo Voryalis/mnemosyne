@@ -50,3 +50,17 @@ At 900 logical pixels and above, the library picker shares a row with search. Na
 The reader uses 15-pixel text with more space between lines. Page and offset remain beside the attachment key. **Alt+Left** and **Back** use the same history, so a return to the result list keeps its page. The previous and next controls still move between passages.
 
 These offscreen Iced and Tiny Skia captures use synthetic records at 1×. The status bar shows the existing package version. For workstation review, compare a long group name in a narrow window, a search edited after loading a page, a reference with missing fields and a multi-page PDF. Check that the selected group remains identifiable and that returning from the reader preserves the path to the result list.
+
+## Focused reading and first use
+
+At 1060 × 702 the old reader placed the text beneath the toolbar, search controls, library name and result heading. In the new view the article starts near the top and the text column stays within 708 logical pixels. Copy and Back stay above the document. The position and page controls stay below it as the text scrolls.
+
+| Before at 75df0d8 | Reading view |
+| --- | --- |
+| ![Attachment inside the full workspace](screenshots/reader-before.png) | ![The same PDF passage with navigation below the text](screenshots/reader-focused.png) |
+
+**F9** restores the workspace at the same passage. The connected Overview keeps **Duplicate scan** beside **Browse libraries** and gives each readable library its own **Search** action.
+
+![Connected Overview with a synthetic group](screenshots/overview-connected.png)
+
+The review applied [Hallmark](https://github.com/Nutlope/hallmark) to the existing native Iced interface. Offscreen Tiny Skia renders used synthetic records at eight window sizes from 520 × 400 through 1920 × 1080. All three palettes were rendered at 640 and 1280 pixels wide. Native input checks exercised search, paging, details, copy, back, F9, library selection and the duplicate scan control. The Linux preview still needs a compositor check for scrolling, keyboard conflicts and redraw on resize.

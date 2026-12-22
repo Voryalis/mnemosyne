@@ -33,6 +33,9 @@ pub fn tab(event: Event, status: Status, _: window::Id) -> Option<Ui> {
 }
 
 fn shortcut(key: Key<&str>, modifiers: Modifiers) -> Option<Ui> {
+    if modifiers.is_empty() && key == Key::Named(Named::F9) {
+        return Some(Ui::ToggleReader);
+    }
     if modifiers.control()
         && !modifiers.alt()
         && !modifiers.logo()

@@ -96,6 +96,7 @@ enum Field {
 enum Ui {
     Navigate(Page),
     ToggleSidebar,
+    ToggleReader,
     ScanEnvironment,
     PrepareAutomaticRoutes,
     ReviewJar(PathBuf),
@@ -119,6 +120,9 @@ enum Ui {
     Save,
     Probe,
     StartStop,
+    Connect,
+    ApproveBundle,
+    SearchLibrary(String),
     Discover,
     Tab(bool),
 }
@@ -131,6 +135,7 @@ enum Message {
     KeyringChanged(keyring::Change, Result<(), keyring::Error>),
     Saved(Result<(), ErrorKind>),
     Probed(bool),
+    PackagedJar(Option<PathBuf>),
     Started(Result<Client, Problem>),
     Stopped,
     Discovered(Option<Client>, Result<Discovery, Problem>),
@@ -162,6 +167,7 @@ struct App {
     page: Page,
     layout: Option<Layout>,
     sidebar_expanded: bool,
+    show_reader_tools: bool,
     environment: Option<environment::Report>,
     key_input: String,
     keyring_busy: bool,
@@ -171,6 +177,8 @@ struct App {
     environment_stale: bool,
     mode: iced::theme::Mode,
     jar_present: Option<bool>,
+    packaged_jar: Option<PathBuf>,
+    check_after_start: bool,
     client: Option<Client>,
     activity: Option<Activity>,
     cancel: Option<oneshot::Sender<()>>,
@@ -192,9 +200,16 @@ struct App {
     closing: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SaveKind {
+    Appearance,
+    Settings,
+    Bundle,
+}
+
 struct PendingSave {
+    kind: SaveKind,
     snapshot: Config,
-    approve_backend: bool,
 }
 
 struct ReadResult {
@@ -225,7 +240,23 @@ impl App {
             settings_message,
             ..Self::default()
         };
-        let task = Task::batch([app.probe(), system::theme().map(Message::SystemTheme)]);
+        let bundle = Task::perform(
+            async {
+                tokio::task::spawn_blocking(|| {
+                    std::env::current_exe()
+                        .ok()
+                        .and_then(|exe| backend::bundled_jar(&exe))
+                })
+                .await
+                .unwrap_or_default()
+            },
+            Message::PackagedJar,
+        );
+        let task = Task::batch([
+            app.probe(),
+            bundle,
+            system::theme().map(Message::SystemTheme),
+        ]);
         (app, task)
     }
 
@@ -296,7 +327,8 @@ impl App {
         )
     }
 
-    fn persist(&mut self, snapshot: Config, approve_backend: bool) -> Task<Message> {
+    fn persist(&mut self, snapshot: Config, kind: SaveKind) -> Task<Message> {
+        let approve_backend = kind != SaveKind::Appearance;
         let Some(path) = self.config_path.clone() else {
             if approve_backend {
                 self.settings_message = Some("No private configuration directory is available.");
@@ -314,8 +346,8 @@ impl App {
             return Task::none();
         }
         self.saving = Some(PendingSave {
+            kind,
             snapshot: snapshot.clone(),
-            approve_backend,
         });
         if approve_backend {
             self.settings_message = Some("Saving backend settings…");
@@ -338,13 +370,10 @@ impl App {
     }
 
     fn finish_save(&mut self, result: Result<(), ErrorKind>) -> Task<Message> {
-        let Some(PendingSave {
-            mut snapshot,
-            approve_backend,
-        }) = self.saving.take()
-        else {
+        let Some(PendingSave { kind, mut snapshot }) = self.saving.take() else {
             return Task::none();
         };
+        let approve_backend = kind != SaveKind::Appearance;
         let success = result.is_ok();
         let latest_theme = self.config.theme;
         if !approve_backend {
@@ -370,6 +399,14 @@ impl App {
             });
             if success {
                 snapshot.theme = latest_theme;
+                if kind == SaveKind::Bundle
+                    && self.draft.jar.is_empty()
+                    && self.draft.user.is_empty()
+                    && self.draft.groups.is_empty()
+                    && self.draft.proxy == self.config.proxy
+                {
+                    self.draft = snapshot.clone();
+                }
                 self.config = snapshot;
                 if matches!(
                     self.problem,
@@ -389,12 +426,12 @@ impl App {
         }
         let save = if let Some(mut queued) = self.queued_save.take() {
             queued.theme = latest_theme;
-            self.persist(queued, true)
+            self.persist(queued, SaveKind::Settings)
         } else if std::mem::take(&mut self.theme_pending)
             || (approve_backend && success && self.appearance_error)
         {
             // Write the current appearance separately from backend approval.
-            self.persist(self.config.clone(), false)
+            self.persist(self.config.clone(), SaveKind::Appearance)
         } else {
             Task::none()
         };
@@ -406,6 +443,25 @@ impl App {
             && self.client.is_none()
             && (self.jar_present == Some(false)
                 || !backend::library_routes_configured(&self.config))
+    }
+
+    // A one-click approval is only offered for a fresh, unambiguous setup.
+    // In particular, never infer approval from a JAR in the working directory.
+    fn proposed_bundle(&self) -> Option<&str> {
+        if self.jar_present != Some(false)
+            || self.probing
+            || self.client.is_some()
+            || self.activity.is_some()
+            || !self.config.jar.is_empty()
+            || !self.draft.jar.is_empty()
+            || !self.offer_automatic_routes()
+            || self.config.proxy != self.draft.proxy
+            || std::env::var_os("MNEMOSYNE_BACKEND_JAR").is_some_and(|s| !s.is_empty())
+        {
+            return None;
+        }
+        let path = self.packaged_jar.as_deref()?;
+        path.is_absolute().then(|| path.to_str()).flatten()
     }
 
     fn offer_automatic_routes(&self) -> bool {
@@ -426,6 +482,7 @@ impl App {
     }
 
     fn cancel_operation(&mut self) {
+        self.check_after_start = false;
         if let Some(sender) = self.cancel.take() {
             let _ = sender.send(());
         }
@@ -439,7 +496,14 @@ impl App {
         Task::perform(client.stop(), |()| Message::Stopped)
     }
 
+    fn current_text(&self) -> Option<&ReadResult> {
+        self.read_result
+            .as_ref()
+            .filter(|r| r.screen == self.page && r.query.is_text())
+    }
+
     fn clear_reads(&mut self) {
+        self.show_reader_tools = false;
         self.library_choice = None;
         self.read_result = None;
         self.read_back.clear();
@@ -490,6 +554,10 @@ impl App {
     fn update(&mut self, message: Message) -> Task<Message> {
         let action = match message {
             Message::Ui(Ui::Navigate(page)) => self.open_page(page),
+            Message::Ui(Ui::ToggleReader) if self.current_text().is_some() => {
+                self.show_reader_tools = !self.show_reader_tools;
+                keyboard_focus::reset_scroll()
+            }
             Message::Ui(Ui::ToggleSidebar) => {
                 self.sidebar_expanded = !self.sidebar_expanded;
                 Task::none()
@@ -577,10 +645,12 @@ impl App {
                 Task::none()
             }
             Message::Ui(Ui::CycleLibrary)
-                if matches!(
-                    self.page,
-                    Page::Libraries | Page::Research | Page::Duplicates
-                ) && self.activity.is_none() =>
+                if (self.current_text().is_none() || self.show_reader_tools)
+                    && matches!(
+                        self.page,
+                        Page::Libraries | Page::Research | Page::Duplicates
+                    )
+                    && self.activity.is_none() =>
             {
                 let readable: Vec<_> = self
                     .libraries
@@ -614,10 +684,12 @@ impl App {
                 self.search_input = value;
                 Task::none()
             }
-            Message::Ui(Ui::FocusSearch) => self
-                .open_page(Page::Research)
-                .chain(keyboard_focus::reset_scroll())
-                .chain(iced::widget::operation::focus(keyboard_focus::SEARCH_FIELD)),
+            Message::Ui(Ui::FocusSearch) => {
+                self.show_reader_tools = true;
+                self.open_page(Page::Research)
+                    .chain(keyboard_focus::reset_scroll())
+                    .chain(iced::widget::operation::focus(keyboard_focus::SEARCH_FIELD))
+            }
             Message::Ui(Ui::Search)
                 if self.page == Page::Research && !self.search_input.trim().is_empty() =>
             {
@@ -676,6 +748,11 @@ impl App {
                     Ok(reply) if self.client.is_some() => {
                         let new_search = matches!(query, research::Query::Search { start: 0, .. });
                         let previous = self.read_result.take().filter(|item| item.screen == screen);
+                        if query.is_text()
+                            && !previous.as_ref().is_some_and(|prior| prior.query.is_text())
+                        {
+                            self.show_reader_tools = false;
+                        }
                         let mut offsets = Vec::new();
                         if let Some(previous) = previous {
                             if query.drills_from(&previous.query) {
@@ -703,7 +780,9 @@ impl App {
                         });
                         if screen != self.page {
                             Task::none()
-                        } else if new_search {
+                        } else if new_search
+                            || (self.current_text().is_some() && !self.show_reader_tools)
+                        {
                             keyboard_focus::reset_scroll()
                         } else {
                             keyboard_focus::reveal_result()
@@ -766,7 +845,7 @@ impl App {
             Message::Ui(Ui::ChooseTheme(preference)) => {
                 self.config.theme = preference;
                 self.draft.theme = preference;
-                self.persist(self.config.clone(), false)
+                self.persist(self.config.clone(), SaveKind::Appearance)
             }
             Message::SystemTheme(mode) => {
                 self.mode = mode;
@@ -786,9 +865,54 @@ impl App {
                     self.settings_message = Some(message);
                     return Task::none();
                 }
-                self.persist(self.draft.clone(), true)
+                self.persist(self.draft.clone(), SaveKind::Settings)
             }
             Message::Saved(success) => self.finish_save(success),
+            Message::PackagedJar(path) => {
+                self.packaged_jar = path;
+                Task::none()
+            }
+            Message::Ui(Ui::ApproveBundle)
+                if self.page == Page::Overview && self.can_start() && !self.closing =>
+            {
+                let Some(path) = self.proposed_bundle() else {
+                    return Task::none();
+                };
+                let snapshot = Config {
+                    jar: path.to_owned(),
+                    user: "auto".into(),
+                    groups: "auto".into(),
+                    ..self.config.clone()
+                };
+                if let Err(message) = snapshot.validate() {
+                    self.settings_message = Some(message);
+                    return Task::none();
+                }
+                self.settings_message = None;
+                self.persist(snapshot, SaveKind::Bundle)
+            }
+            Message::Ui(Ui::SearchLibrary(alias))
+                if self.page == Page::Overview
+                    && self.activity.is_none()
+                    && self.client.is_some()
+                    && self
+                        .libraries
+                        .iter()
+                        .any(|entry| entry.read && entry.alias == alias) =>
+            {
+                let _ = self.update(Message::Ui(Ui::SelectLibrary(alias)));
+                self.update(Message::Ui(Ui::FocusSearch))
+            }
+            Message::Ui(Ui::Connect) if self.activity.is_none() && !self.closing => {
+                if self.client.is_some() {
+                    return self.update(Message::Ui(Ui::Discover));
+                }
+                if self.needs_setup() || !self.can_start() || self.jar_present != Some(true) {
+                    return Task::none();
+                }
+                self.check_after_start = true;
+                self.update(Message::Ui(Ui::StartStop))
+            }
             Message::Ui(Ui::Probe) => self.probe(),
             Message::Probed(present) => {
                 self.probing = false;
@@ -826,10 +950,17 @@ impl App {
             Message::Started(result) => {
                 self.cancel = None;
                 self.activity = None;
+                let check = std::mem::take(&mut self.check_after_start);
                 match result {
-                    Ok(client) => self.client = Some(client),
+                    Ok(client) => {
+                        self.client = Some(client);
+                        if check && !self.closing {
+                            return self.update(Message::Ui(Ui::Discover));
+                        }
+                    }
                     Err(Problem::Canceled) => {}
                     Err(Problem::JarMissing) => {
+                        self.packaged_jar = None;
                         self.jar_present = Some(false);
                         self.environment = None;
                         self.record(Problem::JarMissing);
@@ -1108,7 +1239,7 @@ mod tests {
         assert_eq!(app.config.theme, Preference::AquaGraphite);
         let _ = app.update(Message::Saved(Err(ErrorKind::PermissionDenied)));
         let queued = app.saving.as_ref().unwrap();
-        assert!(!queued.approve_backend);
+        assert!(queued.kind == SaveKind::Appearance);
         assert_eq!(queued.snapshot.jar, "/fixture/approved.jar");
         assert_eq!(queued.snapshot.theme, Preference::AquaGraphite);
         let _ = app.update(Message::Saved(Ok(())));
@@ -1142,7 +1273,7 @@ mod tests {
         assert_eq!(app.config.groups, "43");
         assert_eq!(app.draft.groups, "44");
         let appearance = app.saving.as_ref().unwrap();
-        assert!(!appearance.approve_backend);
+        assert!(appearance.kind == SaveKind::Appearance);
         assert_eq!(appearance.snapshot.theme, Preference::ObsidianGraphite);
         let _ = app.update(Message::Saved(Ok(())));
         assert!(app.can_start());
@@ -1328,5 +1459,105 @@ mod tests {
         assert_eq!((&*app.config.user, &*app.config.groups), ("42", "100"));
         assert_eq!((&*app.draft.user, &*app.draft.groups), ("auto", "auto"));
         assert!(app.saving.is_none());
+    }
+
+    #[test]
+    fn bundle_approval_requires_a_successful_save_and_separate_connection() {
+        let directory = tempfile::tempdir().unwrap();
+        let jar = "/fixture/target/mnemosyne.jar";
+        let mut app = App {
+            config_path: Some(directory.path().join("settings.json")),
+            jar_present: Some(false),
+            ..App::default()
+        };
+        let _ = app.update(Message::PackagedJar(Some(jar.into())));
+        assert!(app.saving.is_none() && app.config.jar.is_empty());
+        if !app.offer_automatic_routes()
+            || std::env::var_os("MNEMOSYNE_BACKEND_JAR").is_some_and(|s| !s.is_empty())
+        {
+            assert!(app.proposed_bundle().is_none());
+            return;
+        }
+        assert_eq!(app.proposed_bundle(), Some(jar));
+        let _ = app.update(Message::Ui(Ui::ApproveBundle));
+        assert!(app.saving.is_some() && app.config.jar.is_empty());
+        let _ = app.update(Message::Saved(Err(ErrorKind::PermissionDenied)));
+        assert!(app.draft.jar.is_empty() && app.config.jar.is_empty());
+        let _ = app.update(Message::Ui(Ui::ApproveBundle));
+        let _ = app.update(Message::Saved(Ok(())));
+        assert_eq!(app.config.jar, jar);
+        assert_eq!(app.draft.jar, jar);
+        assert_eq!(app.config.groups, "auto");
+        assert_eq!(app.config.user, "auto");
+        let _ = app.update(Message::Ui(Ui::Connect));
+        assert!(app.activity.is_none());
+        let _ = app.update(Message::Probed(true));
+        assert!(app.activity.is_none());
+        let _ = app.update(Message::Ui(Ui::Connect));
+        assert!(app.check_after_start && app.activity == Some(Activity::Starting));
+        let _ = app.update(Message::Started(Err(Problem::CredentialsUnavailable)));
+        assert!(!app.check_after_start && app.activity.is_none());
+        assert_eq!(app.problem, Some(Problem::CredentialsUnavailable));
+        let _ = app.update(Message::Ui(Ui::Connect));
+        let _ = app.update(Message::Ui(Ui::StartStop));
+        assert!(!app.check_after_start);
+    }
+
+    #[test]
+    fn overview_never_overrides_an_explicit_backend_or_library_choice() {
+        let mut app = App {
+            jar_present: Some(false),
+            packaged_jar: Some("relative.jar".into()),
+            ..App::default()
+        };
+        assert!(app.proposed_bundle().is_none());
+        app.packaged_jar = Some("/fixture/target/mnemosyne.jar".into());
+        app.draft.groups = "42".into();
+        assert!(app.proposed_bundle().is_none());
+        app.draft.groups.clear();
+        app.config.user = "12".into();
+        assert!(app.proposed_bundle().is_none());
+        app.config.user.clear();
+        app.draft.jar = "/my/draft.jar".into();
+        assert!(app.proposed_bundle().is_none());
+        app.draft.jar.clear();
+        app.config.jar = "/my/saved.jar".into();
+        assert!(app.proposed_bundle().is_none());
+    }
+
+    #[test]
+    fn reader_toggle_keeps_the_passage_history_and_only_applies_to_the_current_screen() {
+        let mut app = App {
+            page: Page::Research,
+            read_result: Some(ReadResult {
+                screen: Page::Research,
+                query: research::Query::Note {
+                    key: "NOTE0001".into(),
+                    offset: 2048,
+                },
+                reply: research::Reply::Note(research::TextChunk {
+                    text: "Second passage".into(),
+                    offset: 2048,
+                    next_offset: None,
+                    truncated: false,
+                }),
+                offsets: vec![research::Position::default()],
+            }),
+            ..App::default()
+        };
+        for visible in [true, false] {
+            let _ = app.update(Message::Ui(Ui::ToggleReader));
+            assert_eq!(app.show_reader_tools, visible);
+            let result = app.current_text().unwrap();
+            assert_eq!(result.query.start(), 2048);
+            assert_eq!(result.offsets, [research::Position::default()]);
+        }
+        let _ = app.update(Message::Ui(Ui::Navigate(Page::Duplicates)));
+        let _ = app.update(Message::Ui(Ui::ToggleReader));
+        assert!(app.current_text().is_none() && !app.show_reader_tools);
+        let _ = app.update(Message::Ui(Ui::FocusSearch));
+        assert!(app.current_text().is_some() && app.show_reader_tools);
+        app.clear_reads();
+        assert!(app.current_text().is_none() && !app.show_reader_tools);
     }
 }

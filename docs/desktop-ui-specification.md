@@ -35,7 +35,15 @@ Resize events select a breakpoint using logical dimensions. The content and navi
 
 The [native UI review](desktop-ui-review.md) covers the v0.1.2 test build.
 
+### Development branch · First use
+
+On Overview, review the path to the packaged JAR and select **Approve backend**. This saves the path and enables automatic library discovery. Select **Connect to Zotero** to start a read-only session. If the key is missing, use **Zotero key settings** to open Setup. Existing profiles keep their saved choices. Manual paths, specific library IDs and proxy settings remain available in Settings.
+
+Choose **Search** beside a library to search it, **Browse libraries** to view collections and references, or **Duplicate scan** to choose a library and scan the first 100 references. The desktop displays candidates without merging them.
+
 ### Development branch · Reading and citations
+
+Attachment text, notes and BibTeX open in a dedicated reading view. **Workspace** or **F9** restores the library and navigation controls. **Reading view** or **F9** reopens the current passage at its top. **Ctrl+F** opens the search workspace. **Alt+L** changes libraries only while workspace controls are visible.
 
 Open a reference from Libraries or Research. Choose **Attachments** and **Read text** to view a stored PDF, DOCX, XLSX, TXT, Markdown, JSON, CSV or BibTeX attachment. Linked files and unsupported formats show why reading is unavailable.
 

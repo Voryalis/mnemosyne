@@ -120,9 +120,15 @@ pub(super) fn workspace(app: &App, t: Tokens) -> Element<'_, Ui> {
         } else if app.client.is_some() {
             "Check the Zotero connection to load readable libraries."
         } else {
-            "Start the backend and check Zotero to load readable libraries."
+            "Connect to Zotero from Overview to load your libraries."
         };
-        content = content.push(text(message).size(theme::TEXT).color(t.secondary));
+        content = content
+            .push(text(message).size(theme::TEXT).color(t.secondary))
+            .push(if ready {
+                primary_action("Check Zotero", t, Some(Ui::Discover))
+            } else {
+                action("Overview", t, Some(Ui::Navigate(Page::Overview)))
+            });
     } else {
         let picker = library_picker(app, t);
         content = match app.page {
@@ -428,7 +434,7 @@ fn research_result<'a>(
                     .filter(|value| !value.is_empty())
                     .map(String::as_str)
                     .collect::<Vec<_>>()
-                    .join(" · ");
+                    .join("    ");
                 if *kind == ChildKind::Notes {
                     rows = rows.push(result_row(
                         title.to_owned(),
@@ -456,7 +462,7 @@ fn research_result<'a>(
                         let description = if description.is_empty() {
                             reason.to_owned()
                         } else {
-                            format!("{description} · {reason}")
+                            format!("{description}    {reason}")
                         };
                         (description, iced::widget::Space::new().into())
                     }
@@ -495,7 +501,7 @@ fn research_result<'a>(
                         column![
                             heading(&source.bibliography.title, 16)
                                 .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
-                            text(format!("{} · {}", source.item_key, doc.location()))
+                            text(format!("{}    {}", source.item_key, doc.location()))
                                 .size(theme::SMALL)
                                 .color(t.secondary),
                         ]
@@ -616,12 +622,16 @@ fn research_result<'a>(
         .last()
         .and_then(|&position| query.at(position));
     let next = reply.next(query);
-    let show_navigation = previous.is_some() || next.is_some() || !app.read_back.is_empty();
+    let show_navigation =
+        query.is_text() || previous.is_some() || next.is_some() || !app.read_back.is_empty();
     if show_navigation {
         let navigation = || {
             let mut controls = Row::new().spacing(8);
             if !app.read_back.is_empty() {
                 controls = controls.push(action("Back", t, enabled.then_some(Ui::BackToResults)));
+            }
+            if query.is_text() {
+                controls = controls.push(action("Reading view", t, Some(Ui::ToggleReader)));
             }
             if matches!(reply, Reply::Attachment(_)) {
                 let page = query.position().page;
