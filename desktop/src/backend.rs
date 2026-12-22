@@ -600,10 +600,10 @@ mod tests {
             Query::Manifest {
                 id: "b".repeat(32),
                 root: key.into(),
-                preview: Some(crate::research::archive::Expected {
+                preview: Some(Box::new(crate::research::archive::Expected {
                     plan: "a".repeat(64),
                     files: vec!["b".repeat(64)],
-                }),
+                })),
             },
             Query::Duplicates,
         ];

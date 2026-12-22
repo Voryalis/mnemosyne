@@ -192,7 +192,7 @@ pub(super) fn preview<'a>(
             Ui::Read(Query::Manifest {
                 id: app.manifest.clone(),
                 root: app.root.clone(),
-                preview: Some(plan.expected()),
+                preview: Some(Box::new(plan.expected())),
             })
         }),
     ))

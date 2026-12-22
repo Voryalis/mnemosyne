@@ -231,7 +231,7 @@ mod tests {
         let Reply::Preview(plan) = parse(&request(None), data).unwrap() else {
             panic!()
         };
-        let verify = request(Some(plan.expected()));
+        let verify = request(Some(Box::new(plan.expected())));
         assert_eq!(verify.call("group:42").0, "verify_evidence_archive");
         let mut result = json!({
             "items":[{"key":"ATTACH01","sha256":"b".repeat(64)}],

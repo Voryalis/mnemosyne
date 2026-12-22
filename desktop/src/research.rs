@@ -68,7 +68,7 @@ pub enum Query {
     Manifest {
         id: String,
         root: String,
-        preview: Option<archive::Expected>,
+        preview: Option<Box<archive::Expected>>,
     },
     Duplicates,
 }

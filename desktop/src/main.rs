@@ -565,7 +565,7 @@ impl App {
                 preview.as_ref().is_none_or(|expected| {
                     matches!(current.map(|r| (&r.query, &r.reply)),
                         Some((Query::Manifest { id: prior, root: parent, .. }, Reply::Preview(plan)))
-                            if id == prior && root == parent && *expected == plan.expected())
+                            if id == prior && root == parent && **expected == plan.expected())
                 })
             }
             _ => false,
