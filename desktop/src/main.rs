@@ -7,9 +7,14 @@ mod icons;
 mod keyboard_focus;
 mod keyring;
 mod layout;
+mod reading;
 mod research;
+mod session;
+mod settings;
+mod setup;
 mod shortcuts;
 mod theme;
+mod tunnel;
 mod view;
 
 use backend::{Client, Discovery, Library, Problem};
@@ -90,12 +95,15 @@ enum Field {
     User,
     Groups,
     Proxy,
+    Maintenance,
 }
 
 #[derive(Clone)]
 enum Ui {
+    Tunnel(tunnel::Action),
     Navigate(Page),
     ToggleSidebar,
+    ToggleReader,
     ScanEnvironment,
     PrepareAutomaticRoutes,
     ReviewJar(PathBuf),
@@ -105,6 +113,10 @@ enum Ui {
     CopyKeyPage,
     SelectLibrary(String),
     CycleLibrary,
+    EditManifest(String),
+    EditRoot(String),
+    SelectEvidence(String),
+    EditDigest(String),
     EditSearch(String),
     FocusSearch,
     Search,
@@ -113,17 +125,22 @@ enum Ui {
     CopyResearch(String),
     CopyBibTeX,
     MovePage(bool),
+    ToggleManualStart,
     ChooseTheme(Preference),
     CycleTheme,
     Edit(Field, String),
     Save,
     Probe,
     StartStop,
+    Connect,
+    ApproveBundle,
+    SearchLibrary(String),
     Discover,
     Tab(bool),
 }
 
 enum Message {
+    Tunnel(tunnel::Event),
     Ui(Ui),
     SystemTheme(iced::theme::Mode),
     WindowSized(iced::Size),
@@ -131,6 +148,7 @@ enum Message {
     KeyringChanged(keyring::Change, Result<(), keyring::Error>),
     Saved(Result<(), ErrorKind>),
     Probed(bool),
+    PackagedJar(Option<PathBuf>),
     Started(Result<Client, Problem>),
     Stopped,
     Discovered(Option<Client>, Result<Discovery, Problem>),
@@ -156,12 +174,14 @@ const INITIAL_SIZE: iced::Size = iced::Size::new(1060.0, 702.0);
 
 #[derive(Default)]
 struct App {
+    tunnel: tunnel::Tunnel,
     config: Config,
     draft: Config,
     config_path: Option<PathBuf>,
     page: Page,
     layout: Option<Layout>,
     sidebar_expanded: bool,
+    show_reader_tools: bool,
     environment: Option<environment::Report>,
     key_input: String,
     keyring_busy: bool,
@@ -171,12 +191,19 @@ struct App {
     environment_stale: bool,
     mode: iced::theme::Mode,
     jar_present: Option<bool>,
+    packaged_jar: Option<PathBuf>,
+    launch_pending: bool,
+    check_after_start: bool,
     client: Option<Client>,
     activity: Option<Activity>,
     cancel: Option<oneshot::Sender<()>>,
     discovery: Option<bool>,
     libraries: Vec<Library>,
     library_choice: Option<String>,
+    manifest: String,
+    root: String,
+    evidence_key: Option<String>,
+    digest: String,
     search_input: String,
     read_result: Option<ReadResult>,
     read_back: Vec<ReadResult>,
@@ -192,9 +219,16 @@ struct App {
     closing: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SaveKind {
+    Appearance,
+    Settings,
+    Bundle,
+}
+
 struct PendingSave {
+    kind: SaveKind,
     snapshot: Config,
-    approve_backend: bool,
 }
 
 struct ReadResult {
@@ -219,13 +253,30 @@ impl App {
             ),
         };
         let mut app = Self {
+            launch_pending: config.connect_on_launch(),
             draft: config.clone(),
             config,
             config_path: path,
             settings_message,
             ..Self::default()
         };
-        let task = Task::batch([app.probe(), system::theme().map(Message::SystemTheme)]);
+        let bundle = Task::perform(
+            async {
+                tokio::task::spawn_blocking(|| {
+                    std::env::current_exe()
+                        .ok()
+                        .and_then(|exe| backend::bundled_jar(&exe))
+                })
+                .await
+                .unwrap_or_default()
+            },
+            Message::PackagedJar,
+        );
+        let task = Task::batch([
+            app.probe(),
+            bundle,
+            system::theme().map(Message::SystemTheme),
+        ]);
         (app, task)
     }
 
@@ -237,6 +288,7 @@ impl App {
     fn open_page(&mut self, page: Page) -> Task<Message> {
         let navigating = self.page != page;
         if navigating {
+            self.tunnel.clear_input();
             self.key_input = String::new();
             self.confirm_key_removal = false;
         }
@@ -254,17 +306,6 @@ impl App {
         Task::batch([reset_scroll, scan])
     }
 
-    fn scan_environment(&mut self) -> Task<Message> {
-        if self.environment_scanning || self.closing {
-            return Task::none();
-        }
-        self.environment_scanning = true;
-        Task::perform(
-            environment::discover(self.config.clone()),
-            Message::EnvironmentScanned,
-        )
-    }
-
     fn palette(&self) -> theme::Tokens {
         theme::tokens(theme::effective(self.config.theme, self.mode))
     }
@@ -274,658 +315,47 @@ impl App {
             .iced(theme::effective(self.config.theme, self.mode).to_string())
     }
 
-    fn record(&mut self, problem: Problem) {
-        tracing::warn!(diagnostic = ?problem, "Desktop operation reported a problem");
-        self.problem = Some(problem);
-    }
-
-    fn probe(&mut self) -> Task<Message> {
-        if self.probing {
-            self.probe_pending = true;
-            return Task::none();
-        }
-        self.probing = true;
-        let config = self.config.clone();
-        Task::perform(
-            async move {
-                tokio::task::spawn_blocking(move || backend::jar_path(&config).is_some())
-                    .await
-                    .unwrap_or(false)
-            },
-            Message::Probed,
-        )
-    }
-
-    fn persist(&mut self, snapshot: Config, approve_backend: bool) -> Task<Message> {
-        let Some(path) = self.config_path.clone() else {
-            if approve_backend {
-                self.settings_message = Some("No private configuration directory is available.");
-            } else {
-                self.appearance_error = true;
-            }
-            return Task::none();
-        };
-        if self.saving.is_some() {
-            if approve_backend {
-                self.queued_save = Some(snapshot);
-            } else {
-                self.theme_pending = true;
-            }
-            return Task::none();
-        }
-        self.saving = Some(PendingSave {
-            snapshot: snapshot.clone(),
-            approve_backend,
-        });
-        if approve_backend {
-            self.settings_message = Some("Saving backend settings…");
-        }
-        Task::perform(
-            async move {
-                tokio::task::spawn_blocking(move || {
-                    if approve_backend {
-                        snapshot.save_backend(&path)
-                    } else {
-                        Config::save_theme(&path, snapshot.theme)
-                    }
-                    .map_err(|error| error.kind())
-                })
-                .await
-                .unwrap_or(Err(ErrorKind::Other))
-            },
-            Message::Saved,
-        )
-    }
-
-    fn finish_save(&mut self, result: Result<(), ErrorKind>) -> Task<Message> {
-        let Some(PendingSave {
-            mut snapshot,
-            approve_backend,
-        }) = self.saving.take()
-        else {
-            return Task::none();
-        };
-        let success = result.is_ok();
-        let latest_theme = self.config.theme;
-        if !approve_backend {
-            self.appearance_error = !success;
-        }
-        let mut probe = Task::none();
-        let mut scan = Task::none();
-        if approve_backend {
-            self.settings_message = Some(match result {
-                Ok(()) => "Backend settings saved.",
-                Err(ErrorKind::TimedOut) => {
-                    "Another window has locked the settings file. Try saving again."
-                }
-                Err(ErrorKind::InvalidData) => {
-                    "Backend settings could not be saved. Repair the existing settings file first."
-                }
-                Err(ErrorKind::PermissionDenied) => {
-                    "Backend settings could not be saved. Check settings file and directory permissions."
-                }
-                Err(_) => {
-                    "Backend settings could not be saved. Check the configuration directory and available storage."
-                }
-            });
-            if success {
-                snapshot.theme = latest_theme;
-                self.config = snapshot;
-                if matches!(
-                    self.problem,
-                    Some(Problem::Settings | Problem::RoutesMissing)
-                ) {
-                    self.problem = None;
-                }
-                self.jar_present = None;
-                probe = self.probe();
-                self.environment = None;
-                if self.environment_scanning {
-                    self.environment_stale = true;
-                } else if self.page == Page::Setup {
-                    scan = self.scan_environment();
-                }
-            }
-        }
-        let save = if let Some(mut queued) = self.queued_save.take() {
-            queued.theme = latest_theme;
-            self.persist(queued, true)
-        } else if std::mem::take(&mut self.theme_pending)
-            || (approve_backend && success && self.appearance_error)
-        {
-            // Write the current appearance separately from backend approval.
-            self.persist(self.config.clone(), false)
-        } else {
-            Task::none()
-        };
-        Task::batch([probe, scan, save])
-    }
-
-    fn needs_setup(&self) -> bool {
-        self.activity.is_none()
-            && self.client.is_none()
-            && (self.jar_present == Some(false)
-                || !backend::library_routes_configured(&self.config))
-    }
-
-    fn offer_automatic_routes(&self) -> bool {
-        !backend::library_routes_configured(&self.config)
-            && !backend::library_routes_configured(&self.draft)
-    }
-
-    fn prepare_automatic_routes(&mut self) {
-        self.draft.user = "auto".into();
-        self.draft.groups = "auto".into();
-        self.settings_message = Some(
-            "Review the library settings before saving. Automatic discovery needs a Zotero key.",
-        );
-    }
-
-    fn can_start(&self) -> bool {
-        self.saving.is_none() && !self.keyring_busy
-    }
-
-    fn cancel_operation(&mut self) {
-        if let Some(sender) = self.cancel.take() {
-            let _ = sender.send(());
-        }
-    }
-
-    fn stop(&mut self) -> Task<Message> {
-        let Some(client) = self.client.take() else {
-            return Task::none();
-        };
-        self.activity = Some(Activity::Stopping);
-        Task::perform(client.stop(), |()| Message::Stopped)
-    }
-
-    fn clear_reads(&mut self) {
-        self.library_choice = None;
-        self.read_result = None;
-        self.read_back.clear();
-        self.read_problem = None;
-    }
-
-    fn read(&mut self, query: research::Query) -> Task<Message> {
-        let Some(library) = self.library_choice.clone() else {
-            return Task::none();
-        };
-        if self.activity.is_some()
-            || self.closing
-            || !self
-                .libraries
-                .iter()
-                .any(|entry| entry.read && entry.alias == library)
-        {
-            return Task::none();
-        }
-        let Some(client) = self.client.take() else {
-            return Task::none();
-        };
-        let screen = self.page;
-        self.activity = Some(Activity::Reading);
-        self.read_problem = None;
-        let (sender, receiver) = oneshot::channel();
-        self.cancel = Some(sender);
-        let show_progress = query.is_text();
-        let task = Task::perform(
-            async move {
-                let (client, result) = client.read_cancellable(&library, &query, receiver).await;
-                Message::ReadFinished {
-                    screen,
-                    query,
-                    client,
-                    result,
-                }
-            },
-            |message| message,
-        );
-        if show_progress {
-            Task::batch([task, keyboard_focus::reset_scroll()])
-        } else {
-            task
-        }
-    }
-
     fn update(&mut self, message: Message) -> Task<Message> {
         let action = match message {
-            Message::Ui(Ui::Navigate(page)) => self.open_page(page),
-            Message::Ui(Ui::ToggleSidebar) => {
-                self.sidebar_expanded = !self.sidebar_expanded;
-                Task::none()
-            }
-            Message::Ui(Ui::ScanEnvironment) if self.page == Page::Setup => {
-                Task::batch([self.probe(), self.scan_environment()])
-            }
-            Message::Ui(Ui::PrepareAutomaticRoutes) if self.page == Page::Setup => {
-                self.prepare_automatic_routes();
-                self.open_page(Page::Settings)
-            }
-            Message::Ui(Ui::ReviewJar(path)) if self.page == Page::Setup => {
-                if self
-                    .environment
-                    .as_ref()
-                    .is_some_and(|report| report.jars.contains(&path))
-                    && let Some(path) = path.to_str()
-                {
-                    self.draft.jar = path.into();
-                    if self.offer_automatic_routes() {
-                        self.prepare_automatic_routes();
-                    } else {
-                        self.settings_message = Some("Review the backend path before saving.");
-                    }
-                    return self.open_page(Page::Settings);
-                }
-                Task::none()
-            }
-            Message::Ui(Ui::EditKey(value)) if self.page == Page::Setup && !self.keyring_busy => {
-                if value.len() <= 256 {
-                    self.key_input = value;
-                }
-                self.confirm_key_removal = false;
-                Task::none()
-            }
-            Message::Ui(Ui::CopyKeyPage) => iced::clipboard::write(keyring::ZOTERO_KEYS.to_owned()),
-            Message::Ui(Ui::StoreKey) if self.page == Page::Setup && !self.keyring_busy => {
-                let key = std::mem::take(&mut self.key_input);
-                if !keyring::valid_key(&key) {
-                    self.keyring_message = Some(("Enter the alphanumeric Zotero API key.", false));
-                    return Task::none();
-                }
-                self.keyring_busy = true;
-                self.confirm_key_removal = false;
-                self.keyring_message = None;
-                Task::perform(keyring::change(keyring::Change::Store, key), |result| {
-                    Message::KeyringChanged(keyring::Change::Store, result)
-                })
-            }
-            Message::Ui(Ui::RemoveKey) if self.page == Page::Setup && !self.keyring_busy => {
-                if !std::mem::take(&mut self.confirm_key_removal) {
-                    self.confirm_key_removal = true;
-                    return Task::none();
-                }
-                self.key_input = String::new();
-                self.keyring_busy = true;
-                self.keyring_message = None;
-                Task::perform(
-                    keyring::change(keyring::Change::Remove, String::new()),
-                    |result| Message::KeyringChanged(keyring::Change::Remove, result),
-                )
-            }
-            Message::KeyringChanged(change, result) => {
-                self.keyring_busy = false;
-                if result.is_ok()
-                    && matches!(change, keyring::Change::Store)
-                    && self.problem == Some(Problem::CredentialsUnavailable)
-                {
-                    self.problem = None;
-                }
-                self.keyring_message = Some(match result {
-                    Ok(()) => (
-                        match change {
-                            keyring::Change::Store => {
-                                "Key saved in Secret Service. Start a new backend session to use it."
-                            }
-                            keyring::Change::Remove => {
-                                "Key removed from Secret Service. Restart the backend to clear its current key."
-                            }
-                        },
-                        true,
-                    ),
-                    Err(error) => (error.description(), false),
-                });
-                Task::none()
-            }
-            Message::Ui(Ui::CycleLibrary)
-                if matches!(
-                    self.page,
-                    Page::Libraries | Page::Research | Page::Duplicates
-                ) && self.activity.is_none() =>
-            {
-                let readable: Vec<_> = self
-                    .libraries
-                    .iter()
-                    .filter(|library| library.read)
-                    .collect();
-                if !readable.is_empty() {
-                    let index = readable
-                        .iter()
-                        .position(|library| Some(&library.alias) == self.library_choice.as_ref())
-                        .map_or(0, |index| (index + 1) % readable.len());
-                    return self.update(Message::Ui(Ui::SelectLibrary(
-                        readable[index].alias.clone(),
-                    )));
-                }
-                Task::none()
-            }
-            Message::Ui(Ui::SelectLibrary(alias)) if self.activity.is_none() => {
-                if self.library_choice.as_ref() != Some(&alias)
-                    && self
-                        .libraries
-                        .iter()
-                        .any(|library| library.alias == alias && library.read)
-                {
-                    self.clear_reads();
-                    self.library_choice = Some(alias);
-                }
-                Task::none()
-            }
-            Message::Ui(Ui::EditSearch(value)) if self.activity.is_none() && value.len() <= 512 => {
-                self.search_input = value;
-                Task::none()
-            }
-            Message::Ui(Ui::FocusSearch) => self
-                .open_page(Page::Research)
-                .chain(keyboard_focus::reset_scroll())
-                .chain(iced::widget::operation::focus(keyboard_focus::SEARCH_FIELD)),
-            Message::Ui(Ui::Search)
-                if self.page == Page::Research && !self.search_input.trim().is_empty() =>
-            {
-                self.read(research::Query::Search {
-                    query: self.search_input.trim().to_owned(),
-                    start: 0,
-                })
-            }
-            Message::Ui(Ui::Read(query))
-                if matches!(
-                    self.page,
-                    Page::Libraries | Page::Research | Page::Duplicates
-                ) =>
-            {
-                self.read(query)
-            }
-            Message::Ui(Ui::BackToResults) if self.activity.is_none() => {
-                if self
-                    .read_back
-                    .last()
-                    .is_some_and(|result| result.screen == self.page)
-                {
-                    self.read_result = self.read_back.pop();
-                    self.read_problem = None;
-                    keyboard_focus::reveal_result()
-                } else {
-                    Task::none()
-                }
-            }
-            Message::Ui(Ui::CopyResearch(value)) => iced::clipboard::write(value),
-            Message::Ui(Ui::CopyBibTeX) => match self.read_result.as_ref() {
-                Some(ReadResult {
-                    screen,
-                    reply: research::Reply::BibTeX(entry),
-                    ..
-                }) if *screen == self.page && !entry.trim().is_empty() => {
-                    iced::clipboard::write(entry.clone())
-                }
-                _ => Task::none(),
-            },
-            Message::ReadFinished {
-                screen,
-                query,
-                client,
-                result,
-            } => {
-                self.cancel = None;
-                self.activity = None;
-                self.client = client;
-                if self.client.is_none() {
-                    self.discovery = None;
-                    self.libraries.clear();
-                    self.clear_reads();
-                }
-                match result {
-                    Ok(reply) if self.client.is_some() => {
-                        let new_search = matches!(query, research::Query::Search { start: 0, .. });
-                        let previous = self.read_result.take().filter(|item| item.screen == screen);
-                        let mut offsets = Vec::new();
-                        if let Some(previous) = previous {
-                            if query.drills_from(&previous.query) {
-                                self.read_back.push(previous);
-                            } else if query.at(previous.query.position()).as_ref()
-                                == Some(&previous.query)
-                            {
-                                offsets = previous.offsets;
-                                research::update_offsets(
-                                    &mut offsets,
-                                    previous.query.position(),
-                                    query.position(),
-                                );
-                            } else {
-                                self.read_back.clear();
-                            }
-                        } else {
-                            self.read_back.clear();
-                        }
-                        self.read_result = Some(ReadResult {
-                            screen,
-                            query,
-                            reply,
-                            offsets,
-                        });
-                        if screen != self.page {
-                            Task::none()
-                        } else if new_search {
-                            keyboard_focus::reset_scroll()
-                        } else {
-                            keyboard_focus::reveal_result()
-                        }
-                    }
-                    Ok(_) => {
-                        self.read_problem = Some((screen, Problem::Exited));
-                        Task::none()
-                    }
-                    Err(problem) => {
-                        let problem = match (problem, query) {
-                            (Problem::ReadTool, research::Query::Attachment { .. }) => {
-                                Problem::AttachmentRead
-                            }
-                            _ => problem,
-                        };
-                        self.read_problem = Some((screen, problem));
-                        if screen == self.page {
-                            keyboard_focus::reset_scroll()
-                        } else {
-                            Task::none()
-                        }
-                    }
-                }
-            }
-            Message::EnvironmentScanned(report) => {
-                self.environment_scanning = false;
-                if std::mem::take(&mut self.environment_stale) {
-                    if self.page == Page::Setup {
-                        self.scan_environment()
-                    } else {
-                        Task::none()
-                    }
-                } else {
-                    self.environment = Some(report);
-                    Task::none()
-                }
-            }
+            Message::Ui(event) => self.handle_ui(event),
+            Message::Tunnel(event) => self.tunnel_event(event),
             Message::WindowSized(size) => {
                 self.layout = Some(Layout::at(size.width));
                 Task::none()
-            }
-            Message::Ui(Ui::MovePage(forward)) => {
-                let index = Page::ALL
-                    .iter()
-                    .position(|page| *page == self.page)
-                    .unwrap_or(0);
-                let step = if forward { 1 } else { Page::ALL.len() - 1 };
-                self.open_page(Page::ALL[(index + step) % Page::ALL.len()])
-            }
-            Message::Ui(Ui::CycleTheme) => {
-                let index = Preference::ALL
-                    .iter()
-                    .position(|pref| *pref == self.config.theme)
-                    .unwrap_or(0);
-                return self.update(Message::Ui(Ui::ChooseTheme(
-                    Preference::ALL[(index + 1) % Preference::ALL.len()],
-                )));
-            }
-            Message::Ui(Ui::ChooseTheme(preference)) => {
-                self.config.theme = preference;
-                self.draft.theme = preference;
-                self.persist(self.config.clone(), false)
             }
             Message::SystemTheme(mode) => {
                 self.mode = mode;
                 Task::none()
             }
-            Message::Ui(Ui::Edit(field, value)) => {
-                *match field {
-                    Field::Jar => &mut self.draft.jar,
-                    Field::User => &mut self.draft.user,
-                    Field::Groups => &mut self.draft.groups,
-                    Field::Proxy => &mut self.draft.proxy,
-                } = value;
+            Message::EnvironmentScanned(report) => self.finish_scan(report),
+            Message::KeyringChanged(change, result) => self.finish_key_change(change, result),
+            Message::Saved(result) => self.finish_save(result),
+            Message::Probed(present) => self.finish_probe(present),
+            Message::PackagedJar(path) => {
+                self.packaged_jar = path;
                 Task::none()
             }
-            Message::Ui(Ui::Save) => {
-                if let Err(message) = self.draft.validate() {
-                    self.settings_message = Some(message);
-                    return Task::none();
-                }
-                self.persist(self.draft.clone(), true)
-            }
-            Message::Saved(success) => self.finish_save(success),
-            Message::Ui(Ui::Probe) => self.probe(),
-            Message::Probed(present) => {
-                self.probing = false;
-                if std::mem::take(&mut self.probe_pending) {
-                    self.probe()
-                } else {
-                    self.jar_present = Some(present);
-                    if present && self.problem == Some(Problem::JarMissing) {
-                        self.problem = None;
-                    }
-                    Task::none()
-                }
-            }
-            Message::Ui(Ui::StartStop) if self.cancel.is_some() => {
-                self.cancel_operation();
-                Task::none()
-            }
-            Message::Ui(Ui::StartStop) if self.activity.is_none() && !self.closing => {
-                if self.client.is_some() {
-                    self.stop()
-                } else if self.needs_setup() {
-                    self.open_page(Page::Setup)
-                } else if self.can_start() {
-                    self.activity = Some(Activity::Starting);
-                    self.problem = None;
-                    let (sender, receiver) = oneshot::channel();
-                    self.cancel = Some(sender);
-                    let config = self.config.clone();
-                    let path = self.config_path.clone();
-                    Task::perform(backend::start(config, path, receiver), Message::Started)
-                } else {
-                    Task::none()
-                }
-            }
-            Message::Started(result) => {
-                self.cancel = None;
-                self.activity = None;
-                match result {
-                    Ok(client) => self.client = Some(client),
-                    Err(Problem::Canceled) => {}
-                    Err(Problem::JarMissing) => {
-                        self.jar_present = Some(false);
-                        self.environment = None;
-                        self.record(Problem::JarMissing);
-                    }
-                    Err(problem) => self.record(problem),
-                }
-                Task::none()
-            }
+            Message::Started(result) => self.finish_start(result),
             Message::Stopped => {
-                self.cancel = None;
-                self.activity = None;
-                self.discovery = None;
-                self.libraries.clear();
-                self.clear_reads();
+                self.clear_session();
                 Task::none()
             }
-            Message::Ui(Ui::Discover) if self.activity.is_none() && !self.closing => {
-                let Some(mut client) = self.client.take() else {
-                    return Task::none();
-                };
-                self.activity = Some(Activity::Discovering);
-                let (sender, receiver) = oneshot::channel();
-                self.cancel = Some(sender);
-                Task::perform(
-                    async move {
-                        let result = tokio::select! {
-                            biased;
-                            _ = receiver => None,
-                            reply = client.discover() => Some(reply),
-                        };
-                        if let Some(result) = result {
-                            if matches!(
-                                result,
-                                Err(Problem::Timeout | Problem::Protocol | Problem::Exited)
-                            ) || client.exited()
-                            {
-                                client.stop().await;
-                                Message::Discovered(None, result.and(Err(Problem::Exited)))
-                            } else {
-                                Message::Discovered(Some(client), result)
-                            }
-                        } else {
-                            client.stop().await;
-                            Message::Stopped
-                        }
-                    },
-                    |message| message,
-                )
-            }
-            Message::Discovered(client, result) => {
-                self.cancel = None;
-                self.activity = None;
-                self.discovery = Some(false);
-                let previous_choice = self.library_choice.take();
-                self.libraries.clear();
-                self.clear_reads();
-                self.problem = None;
-                match result {
-                    Ok(discovery) if discovery.discovery_status == "ok" => {
-                        self.discovery = Some(true);
-                        self.libraries = discovery.library_details;
-                        let mut readable = self.libraries.iter().filter(|library| library.read);
-                        self.library_choice = match (readable.next(), readable.next()) {
-                            (Some(only), None) => Some(only.alias.clone()),
-                            _ => previous_choice.filter(|alias| {
-                                self.libraries
-                                    .iter()
-                                    .any(|entry| entry.read && entry.alias == *alias)
-                            }),
-                        };
-                    }
-                    Ok(_) => self.record(Problem::ZoteroDiscovery),
-                    Err(problem) => self.record(problem),
-                }
-                self.client = client;
-                Task::none()
-            }
-            Message::CheckChild => {
-                if self.client.as_mut().is_some_and(Client::exited) {
-                    self.client = None;
-                    self.libraries.clear();
-                    self.clear_reads();
-                    self.discovery = None;
-                    self.record(Problem::Exited);
-                }
-                Task::none()
-            }
+            Message::Discovered(client, result) => self.finish_discovery(client, result),
+            Message::ReadFinished {
+                screen,
+                query,
+                client,
+                result,
+            } => self.finish_read(screen, query, client, result),
+            Message::CheckChild => self.check_child(),
             Message::Close => {
                 self.closing = true;
+                self.tunnel.stop();
                 self.cancel_operation();
                 Task::none()
             }
-            Message::Ui(Ui::Tab(forward)) => keyboard_focus::move_focus(forward),
-            _ => Task::none(),
         };
-        if self.closing && self.activity.is_none() && self.can_start() {
+        if self.closing && self.activity.is_none() && self.can_start() && !self.tunnel.running() {
             return if self.client.is_some() {
                 self.stop()
             } else {
@@ -933,6 +363,125 @@ impl App {
             };
         }
         action
+    }
+
+    fn handle_ui(&mut self, event: Ui) -> Task<Message> {
+        match event {
+            Ui::Tunnel(action) if self.page == Page::Connections => self.tunnel_action(action),
+            Ui::Navigate(page) => self.open_page(page),
+            Ui::ToggleReader if self.current_text().is_some() => {
+                self.show_reader_tools = !self.show_reader_tools;
+                keyboard_focus::reset_scroll()
+            }
+            Ui::ToggleSidebar => {
+                self.sidebar_expanded = !self.sidebar_expanded;
+                Task::none()
+            }
+            Ui::ScanEnvironment if self.page == Page::Setup => {
+                Task::batch([self.probe(), self.scan_environment()])
+            }
+            Ui::PrepareAutomaticRoutes if self.page == Page::Setup => {
+                self.prepare_automatic_routes();
+                self.open_page(Page::Settings)
+            }
+            Ui::ReviewJar(path) if self.page == Page::Setup => self.review_jar(path),
+            Ui::EditKey(value) if self.page == Page::Setup && !self.keyring_busy => {
+                if value.len() <= 256 {
+                    self.key_input = value;
+                }
+                self.confirm_key_removal = false;
+                Task::none()
+            }
+            Ui::CopyKeyPage => iced::clipboard::write(keyring::ZOTERO_KEYS.to_owned()),
+            Ui::StoreKey => self.change_key(keyring::Change::Store),
+            Ui::RemoveKey => self.change_key(keyring::Change::Remove),
+            Ui::CycleLibrary => self.cycle_library(),
+            Ui::SelectLibrary(alias) => {
+                self.select_library(alias);
+                Task::none()
+            }
+            Ui::SearchLibrary(alias) if self.page == Page::Overview && self.client.is_some() => {
+                if self.select_library(alias) {
+                    return self.focus_search();
+                }
+                Task::none()
+            }
+            Ui::EditManifest(input) if self.page == Page::Evidence && self.activity.is_none() => {
+                self.manifest = input.trim().into();
+                self.invalidate_manifest()
+            }
+            Ui::EditRoot(input) if self.page == Page::Evidence && self.activity.is_none() => {
+                self.root = input.trim().into();
+                self.invalidate_manifest()
+            }
+            Ui::SelectEvidence(key) if self.activity.is_none() && self.listed_file(&key) => {
+                self.digest.clear();
+                self.evidence_key = Some(key);
+                self.read_problem = None;
+                Task::none()
+            }
+            Ui::EditDigest(value)
+                if self.page == Page::Evidence
+                    && self.evidence_key.is_some()
+                    && self.activity.is_none() =>
+            {
+                self.digest = if value.len() <= 256 {
+                    value
+                } else {
+                    String::new()
+                };
+                Task::none()
+            }
+            Ui::EditSearch(value) if self.activity.is_none() && value.len() <= 512 => {
+                self.search_input = value;
+                Task::none()
+            }
+            Ui::FocusSearch => self.focus_search(),
+            Ui::Search if self.page == Page::Research && !self.search_input.trim().is_empty() => {
+                self.read(research::Query::Search {
+                    query: self.search_input.trim().to_owned(),
+                    start: 0,
+                })
+            }
+            Ui::Read(query) if self.page.uses_library() => self.read(query),
+            Ui::BackToResults if self.activity.is_none() => self.back_to_results(),
+            Ui::CopyResearch(value) => iced::clipboard::write(value),
+            Ui::CopyBibTeX => self.copy_bibtex(),
+            Ui::MovePage(forward) => {
+                let index = Page::ALL
+                    .iter()
+                    .position(|page| *page == self.page)
+                    .unwrap_or(0);
+                let step = if forward { 1 } else { Page::ALL.len() - 1 };
+                self.open_page(Page::ALL[(index + step) % Page::ALL.len()])
+            }
+            Ui::CycleTheme => {
+                let index = Preference::ALL
+                    .iter()
+                    .position(|pref| *pref == self.config.theme)
+                    .unwrap_or(0);
+                self.choose_theme(Preference::ALL[(index + 1) % Preference::ALL.len()])
+            }
+            Ui::ChooseTheme(preference) => self.choose_theme(preference),
+            Ui::Edit(field, value) => self.edit(field, value),
+            Ui::ToggleManualStart => {
+                self.draft.manual_start = !self.draft.manual_start;
+                self.settings_message = Some("Save settings to apply the startup preference.");
+                Task::none()
+            }
+            Ui::Save => self.save_settings(),
+            Ui::ApproveBundle
+                if self.page == Page::Overview && self.can_start() && !self.closing =>
+            {
+                self.approve_bundle()
+            }
+            Ui::Connect => self.connect(),
+            Ui::Probe => self.probe(),
+            Ui::StartStop => self.start_stop(),
+            Ui::Discover => self.discover(),
+            Ui::Tab(forward) => keyboard_focus::move_focus(forward),
+            _ => Task::none(),
+        }
     }
 
     fn view(&self) -> Element<'_, Message> {
@@ -1005,328 +554,4 @@ fn main() -> iced::Result {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_a_rejected_attachment_read_suggests_checking_file_size() {
-        let mut app = App::default();
-        for (query, problem, expected) in [
-            (
-                research::Query::Attachment {
-                    key: "ATTACH01".into(),
-                    parent: "PARENT01".into(),
-                    page: 1,
-                    offset: 0,
-                },
-                Problem::ReadTool,
-                Problem::AttachmentRead,
-            ),
-            (
-                research::Query::Attachment {
-                    key: "ATTACH01".into(),
-                    parent: "PARENT01".into(),
-                    page: 1,
-                    offset: 0,
-                },
-                Problem::Timeout,
-                Problem::Timeout,
-            ),
-            (
-                research::Query::Collections { start: 0 },
-                Problem::ReadTool,
-                Problem::ReadTool,
-            ),
-        ] {
-            let _ = app.update(Message::ReadFinished {
-                screen: Page::Research,
-                query,
-                client: None,
-                result: Err(problem),
-            });
-            assert_eq!(app.read_problem, Some((Page::Research, expected)));
-        }
-        assert!(Problem::AttachmentRead.description().contains("25 MiB"));
-    }
-
-    #[test]
-    fn back_is_local_to_the_active_screen_and_clears_stale_errors() {
-        let prior = ReadResult {
-            screen: Page::Research,
-            query: research::Query::Search {
-                query: "rail".into(),
-                start: 20,
-            },
-            reply: research::Reply::Search(research::SearchPage {
-                results: vec![],
-                next_start: None,
-            }),
-            offsets: vec![research::Position::default()],
-        };
-        let mut app = App {
-            page: Page::Libraries,
-            read_back: vec![prior],
-            read_problem: Some((Page::Research, Problem::AttachmentRead)),
-            ..App::default()
-        };
-        let _ = app.update(Message::Ui(Ui::BackToResults));
-        assert_eq!(app.read_back.len(), 1);
-        app.page = Page::Research;
-        app.activity = Some(Activity::Reading);
-        let _ = app.update(Message::Ui(Ui::BackToResults));
-        assert_eq!(app.read_back.len(), 1);
-        app.activity = None;
-        let _ = app.update(Message::Ui(Ui::BackToResults));
-        assert!(app.read_back.is_empty() && app.read_problem.is_none());
-        let current = app.read_result.unwrap();
-        assert_eq!(current.query.start(), 20);
-        assert_eq!(current.offsets.len(), 1);
-    }
-
-    #[test]
-    fn failed_backend_save_keeps_the_approved_path_when_theme_changes() {
-        let directory = tempfile::tempdir().unwrap();
-        let config = Config {
-            jar: "/fixture/approved.jar".into(),
-            ..Config::default()
-        };
-        let mut app = App {
-            draft: Config {
-                jar: "/fixture/reviewed.jar".into(),
-                ..config.clone()
-            },
-            config,
-            config_path: Some(directory.path().join("settings.json")),
-            ..App::default()
-        };
-        let _ = app.update(Message::Ui(Ui::Save));
-        assert_eq!(app.config.jar, "/fixture/approved.jar");
-        assert!(!app.can_start());
-        let _ = app.update(Message::Ui(Ui::StartStop));
-        assert!(app.activity.is_none());
-        let _ = app.update(Message::Ui(Ui::ChooseTheme(Preference::AquaGraphite)));
-        assert_eq!(app.config.theme, Preference::AquaGraphite);
-        let _ = app.update(Message::Saved(Err(ErrorKind::PermissionDenied)));
-        let queued = app.saving.as_ref().unwrap();
-        assert!(!queued.approve_backend);
-        assert_eq!(queued.snapshot.jar, "/fixture/approved.jar");
-        assert_eq!(queued.snapshot.theme, Preference::AquaGraphite);
-        let _ = app.update(Message::Saved(Ok(())));
-        assert_eq!(app.config.jar, "/fixture/approved.jar");
-        assert_eq!(app.draft.jar, "/fixture/reviewed.jar");
-        assert!(app.settings_message.unwrap().contains("could not be saved"));
-        assert!(!app.appearance_error);
-        assert!(app.can_start());
-    }
-
-    #[test]
-    fn queued_explicit_saves_only_apply_the_snapshots_that_succeeded() {
-        let directory = tempfile::tempdir().unwrap();
-        let mut app = App {
-            config_path: Some(directory.path().join("settings.json")),
-            draft: Config {
-                groups: "42".into(),
-                ..Config::default()
-            },
-            ..App::default()
-        };
-        let _ = app.update(Message::Ui(Ui::Save));
-        let _ = app.update(Message::Ui(Ui::Edit(Field::Groups, "43".into())));
-        let _ = app.update(Message::Ui(Ui::Save));
-        let _ = app.update(Message::Ui(Ui::Edit(Field::Groups, "44".into())));
-        let _ = app.update(Message::Ui(Ui::ChooseTheme(Preference::ObsidianGraphite)));
-        let _ = app.update(Message::Saved(Ok(())));
-        assert_eq!(app.config.groups, "42");
-        assert!(!app.can_start());
-        let _ = app.update(Message::Saved(Ok(())));
-        assert_eq!(app.config.groups, "43");
-        assert_eq!(app.draft.groups, "44");
-        let appearance = app.saving.as_ref().unwrap();
-        assert!(!appearance.approve_backend);
-        assert_eq!(appearance.snapshot.theme, Preference::ObsidianGraphite);
-        let _ = app.update(Message::Saved(Ok(())));
-        assert!(app.can_start());
-    }
-
-    #[test]
-    fn setup_discards_a_discovery_scan_started_before_backend_approval() {
-        let directory = tempfile::tempdir().unwrap();
-        let mut app = App {
-            page: Page::Setup,
-            config_path: Some(directory.path().join("settings.json")),
-            environment_scanning: true,
-            draft: Config {
-                jar: "/fixture/approved.jar".into(),
-                ..Config::default()
-            },
-            ..App::default()
-        };
-        let _ = app.update(Message::Ui(Ui::Save));
-        let _ = app.update(Message::Saved(Ok(())));
-
-        let _ = app.update(Message::EnvironmentScanned(environment::Report {
-            findings: Vec::new(),
-            jars: vec![PathBuf::from("/fixture/stale.jar")],
-        }));
-        assert!(app.environment.is_none());
-        assert!(app.environment_scanning);
-
-        let _ = app.update(Message::EnvironmentScanned(environment::Report {
-            findings: Vec::new(),
-            jars: vec![PathBuf::from("/fixture/approved.jar")],
-        }));
-        assert!(!app.environment_scanning);
-        assert_eq!(
-            app.environment.unwrap().jars,
-            [PathBuf::from("/fixture/approved.jar")]
-        );
-    }
-
-    #[test]
-    fn unreadable_library_cannot_be_selected() {
-        let mut app = App {
-            libraries: vec![Library {
-                alias: "group:99".into(),
-                name: "Synthetic".into(),
-                read: false,
-                write: false,
-            }],
-            ..App::default()
-        };
-        let _ = app.update(Message::Ui(Ui::SelectLibrary("group:99".into())));
-        assert!(app.library_choice.is_none());
-    }
-
-    #[test]
-    fn reviewing_discovered_jar_changes_only_the_draft() {
-        let discovered = PathBuf::from("/fixture/discovered.jar");
-        let config = Config {
-            jar: "/fixture/approved.jar".into(),
-            ..Config::default()
-        };
-        let mut app = App {
-            draft: config.clone(),
-            config,
-            page: Page::Setup,
-            environment: Some(environment::Report {
-                findings: Vec::new(),
-                jars: vec![discovered.clone()],
-            }),
-            ..App::default()
-        };
-        let _ = app.update(Message::Ui(Ui::ReviewJar(PathBuf::from(
-            "/fixture/unlisted.jar",
-        ))));
-        assert_eq!(app.page, Page::Setup);
-        assert_eq!(&app.draft.jar, "/fixture/approved.jar");
-        let _ = app.update(Message::Ui(Ui::ReviewJar(discovered)));
-        assert_eq!(app.page, Page::Settings);
-        assert_eq!(&app.draft.jar, "/fixture/discovered.jar");
-        assert_eq!(&app.config.jar, "/fixture/approved.jar");
-    }
-
-    #[test]
-    fn discovery_selects_only_an_unambiguous_or_previously_readable_library() {
-        let mut app = App::default();
-        let library = |alias: &str, read| Library {
-            alias: alias.into(),
-            name: "Transport".into(),
-            read,
-            write: false,
-        };
-        let discovered = |library_details| {
-            Message::Discovered(
-                None,
-                Ok(Discovery {
-                    discovery_status: "ok".into(),
-                    library_details,
-                }),
-            )
-        };
-        let _ = app.update(discovered(vec![
-            library("group:42", true),
-            library("group:43", true),
-        ]));
-        assert!(app.library_choice.is_none());
-        let _ = app.update(discovered(vec![
-            library("group:42", false),
-            library("group:43", true),
-        ]));
-        assert_eq!(app.library_choice.as_deref(), Some("group:43"));
-        let _ = app.update(discovered(vec![
-            library("group:42", true),
-            library("group:43", true),
-        ]));
-        assert_eq!(app.library_choice.as_deref(), Some("group:43"));
-        let _ = app.update(discovered(vec![
-            library("group:42", true),
-            library("group:43", false),
-            library("personal", true),
-        ]));
-        assert!(app.library_choice.is_none());
-    }
-
-    #[test]
-    fn reviewing_a_bundle_preserves_manual_routes_and_waits_for_approval() {
-        let jar = PathBuf::from("/fixture/target/mnemosyne.jar");
-        let mut app = App {
-            page: Page::Setup,
-            environment: Some(environment::Report {
-                findings: Vec::new(),
-                jars: vec![jar.clone()],
-            }),
-            ..App::default()
-        };
-        let inherited_routes = backend::library_routes_configured(&app.config);
-        let _ = app.update(Message::Ui(Ui::ReviewJar(jar.clone())));
-        let expected = if inherited_routes { "" } else { "auto" };
-        assert_eq!(app.draft.groups, expected);
-        assert_eq!(app.draft.user, expected);
-        assert!(app.config.jar.is_empty() && app.config.user.is_empty());
-        assert!(app.saving.is_none());
-        app.page = Page::Setup;
-        app.draft.groups = "42".into();
-        app.draft.user.clear();
-        let _ = app.update(Message::Ui(Ui::ReviewJar(jar)));
-        assert_eq!(app.draft.groups, "42");
-        assert!(app.draft.user.is_empty());
-    }
-
-    #[test]
-    fn missing_jar_opens_setup_and_recovery_clears_only_the_resolved_error() {
-        let mut app = App::default();
-        app.config.groups = "42".into();
-        let _ = app.update(Message::Started(Err(Problem::JarMissing)));
-        let _ = app.update(Message::Ui(Ui::StartStop));
-        assert_eq!(app.page, Page::Setup);
-        assert!(app.activity.is_none());
-        let _ = app.update(Message::Probed(true));
-        assert!(!app.needs_setup());
-        assert!(app.problem.is_none());
-        app.problem = Some(Problem::CredentialsUnavailable);
-        let _ = app.update(Message::Probed(true));
-        assert_eq!(app.problem, Some(Problem::CredentialsUnavailable));
-        let _ = app.update(Message::KeyringChanged(keyring::Change::Store, Ok(())));
-        assert!(app.problem.is_none());
-    }
-
-    #[test]
-    fn onboarding_prepares_a_draft_without_replacing_a_saved_route() {
-        let config = Config {
-            user: "42".into(),
-            groups: "100".into(),
-            ..Config::default()
-        };
-        let mut app = App {
-            draft: config.clone(),
-            config,
-            page: Page::Setup,
-            ..App::default()
-        };
-        let _ = app.update(Message::Ui(Ui::PrepareAutomaticRoutes));
-        assert_eq!(app.page, Page::Settings);
-        assert_eq!((&*app.config.user, &*app.config.groups), ("42", "100"));
-        assert_eq!((&*app.draft.user, &*app.draft.groups), ("auto", "auto"));
-        assert!(app.saving.is_none());
-    }
-}
+mod tests;

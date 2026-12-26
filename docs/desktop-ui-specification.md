@@ -12,12 +12,12 @@ MNEMOSYNE uses a compositor-managed window with a compact toolbar, sidebar, scro
 | Duplicates | Read-only candidates and matching fields from a bounded scan of the first 100 references |
 | Other maintenance | Explanations of future desktop workflows, with the released MCP tools available separately |
 | Environment setup | Cached discovery, reviewed backend and route drafts, masked key management, and explicit start, check and library navigation |
-| Connections | JAR availability, managed process controls and a Zotero discovery check |
+| Connections | JAR availability, local backend controls, Zotero discovery and optional ChatGPT tunnel setup with separate local and network status |
 | Diagnostics | Latest bounded code, remediation and key bindings |
 | Settings | Instant theme switching and editable JAR, library and proxy settings |
 | Status bar | Backend state, Zotero discovery state, access mode and desktop version |
 
-Alt+↑ and Alt+↓ navigate pages, Alt+T cycles themes and system mode, Alt+B opens Setup when configuration is missing or starts, cancels or stops the owned backend, Alt+R checks Zotero, Alt+J rechecks the JAR, Alt+S opens Settings and Alt+D opens Diagnostics. Tab and Shift+Tab move between available action buttons and inputs. Enter or Space activates a focused button. In Settings, Enter in a backend field saves the draft. Alt+O opens Environment setup, Alt+Shift+O rescans, and Alt+A prepares automatic routes for review while on that screen. Alt+M expands or collapses navigation at narrow widths. Alt+L cycles readable library choices on Libraries, Research and Duplicates. Ctrl+F opens Research and focuses its search field when readable libraries are available. Alt+Left returns to the preceding result on the current screen when a read is idle. Use the corresponding window controls if your compositor reserves a shortcut.
+Alt+↑ and Alt+↓ navigate pages, Alt+T cycles themes and system mode, Alt+B opens Setup when configuration is missing or starts, cancels or stops the owned backend, Alt+R checks Zotero, Alt+J rechecks the JAR, Alt+S opens Settings and Alt+D opens Diagnostics. Tab and Shift+Tab move between available action buttons and inputs. Enter or Space activates a focused button. In Settings, Enter in a backend field saves the draft. Alt+O opens Environment setup, Alt+Shift+O rescans, and Alt+A prepares automatic routes for review while on that screen. Alt+M expands or collapses navigation at narrow widths. Alt+L cycles readable library choices on Libraries, Research, Library audit, Duplicates, Evidence archives and Backups. Ctrl+F opens Research and focuses its search field when readable libraries are available. Alt+Left returns to the preceding result on the current screen when a read is idle. Use the corresponding window controls if your compositor reserves a shortcut.
 
 Acceptance requires an X11 or Wayland window with usable scrolling on resize, three visibly distinct palettes with the same UI geometry, legible state labels, visible field focus and a durable theme preference. The X11 smoke check covered keyboard entry and saving at 750 × 550, then displayed a synthetic connection failure in Diagnostics. Screen-reader behavior and compositor-specific shortcut conflicts need platform validation. Native compositor window borders, close actions and scaling remain platform-managed.
 
@@ -35,7 +35,15 @@ Resize events select a breakpoint using logical dimensions. The content and navi
 
 The [native UI review](desktop-ui-review.md) covers the v0.1.2 test build.
 
+### Development branch · First use
+
+On Overview, review the path to the packaged JAR and select **Approve backend**. This saves the path and enables automatic library discovery. Select **Connect to Zotero** to start a read-only session. If the key is missing, use **Zotero key settings** to open Setup. Saved profiles with a backend and library routes connect once at startup. Choose **Use manual start** and **Save settings** to disable this for later launches. Manual paths, specific library IDs and proxy settings remain available in Settings.
+
+Choose **Search** beside a library to search it, **Browse libraries** to view collections and references, or **Duplicate scan** to choose a library and scan the first 100 references. The desktop displays candidates without merging them.
+
 ### Development branch · Reading and citations
+
+Attachment text, notes and BibTeX open in a dedicated reading view. **Workspace** or **F9** restores the library and navigation controls. **Reading view** or **F9** reopens the current passage at its top. **Ctrl+F** opens the search workspace. **Alt+L** changes libraries only while workspace controls are visible.
 
 Open a reference from Libraries or Research. Choose **Attachments** and **Read text** to view a stored PDF, DOCX, XLSX, TXT, Markdown, JSON, CSV or BibTeX attachment. Linked files and unsupported formats show why reading is unavailable.
 
@@ -58,3 +66,12 @@ The note reader requests plain text in chunks of up to 2,048 UTF-16 code units. 
 A Sway 1.10.1 headless run used native fractional Wayland at 1.25× and 1.5×. The same window resized through all eight target widths, the 520 × 400 minimum, and two wider return sizes. Each of the 11 screens rendered in all three themes at both scales. The test checked the actual logical and physical dimensions and captured a distinct rendered frame for each screen.
 
 At 520 × 400 logical pixels, reverse Tab revealed Save settings and Space saved an isolated profile under Xvfb and 1.25× native Wayland. The Wayland check covered all three palettes.
+
+
+## Read-only maintenance in the development build
+
+- **Library audit → Check references** shows missing titles, authors and dates on the current page. Use **Details** to inspect a finding, **Back** to return and **Next page** to continue. Each page contains up to 20 references. **Duplicate scan** opens the separate candidate search.
+- **Evidence archives → Browse standalone files** lists attachments for the selected library. Choose **Check file** on a stored file, paste its trusted SHA-256 and select **Compare**. The result shows both digests, the item key, filename and byte count. Linked files are ineligible. This check covers only that file.
+- **Settings → Maintenance** accepts an existing absolute path to a directory you own with mode `0700`. Use Python 3.10+ and install PySocks for a SOCKS proxy. Save, stop the existing session and reconnect. Clear the path and reconnect to disable the worker.
+- **Evidence archives** accepts a 32-character lowercase hex manifest ID and the eight-character key of the AI-use logs collection. Stage the reviewed manifest at `evidence/<id>/manifest.json` inside the private directory. **Preview and save local plan** validates the staged files and records the plan locally. Review the titles, activities, file hashes and destinations. **Verify archive and index** checks the stored records, file bytes and index against that preview. See [Evidence preparation](zotero-ai-evidence.md).
+- **Backups → List backups** shows the newest backups first for the selected library. **Inspect** displays the backup ID, operation, timestamp and a bounded summary. Restoration remains outside the desktop.

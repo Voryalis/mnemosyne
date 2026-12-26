@@ -1,5 +1,8 @@
+pub mod archive;
 mod attachment;
+mod maintenance;
 pub use attachment::AttachmentChunk;
+pub use maintenance::{Verification, valid_digest};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -48,6 +51,24 @@ pub enum Query {
     },
     BibTeX {
         key: String,
+    },
+    Standalone {
+        start: usize,
+    },
+    Verify {
+        key: String,
+        expected: String,
+    },
+    Backups {
+        start: usize,
+    },
+    Inspect {
+        id: String,
+    },
+    Manifest {
+        id: String,
+        root: String,
+        preview: Option<Box<archive::Expected>>,
     },
     Duplicates,
 }
@@ -104,6 +125,30 @@ impl Query {
                 json!({"library": library, "key": key, "page": page, "offset": offset, "chars": TEXT_CHUNK}),
             ),
             Self::BibTeX { key } => ("export_bibtex", json!({"library": library, "key": key})),
+            Self::Standalone { start } => (
+                "list_attachments",
+                json!({"library": library, "start": start, "limit": LIMIT}),
+            ),
+            Self::Verify { key, expected } => (
+                "verify_attachment",
+                json!({"library": library, "key": key, "expectedSha256": expected}),
+            ),
+            Self::Backups { start } => (
+                "list_backups",
+                json!({"library": library, "start": start, "limit": LIMIT}),
+            ),
+            Self::Inspect { id } => (
+                "inspect_backup",
+                json!({"library": library, "backupId": id}),
+            ),
+            Self::Manifest { id, root, preview } => (
+                if preview.is_some() {
+                    "verify_evidence_archive"
+                } else {
+                    "plan_evidence_archive"
+                },
+                json!({"library": library, "manifestId": id, "root": root}),
+            ),
             Self::Duplicates => (
                 "detect_duplicates",
                 json!({"library": library, "limit": 100}),
@@ -131,6 +176,8 @@ impl Query {
 
     fn page(&self, start: usize) -> Option<Self> {
         match self {
+            Self::Backups { .. } => Some(Self::Backups { start }),
+            Self::Standalone { .. } => Some(Self::Standalone { start }),
             Self::Collections { .. } => Some(Self::Collections { start }),
             Self::References { collection, .. } => Some(Self::References {
                 collection: collection.clone(),
@@ -153,6 +200,9 @@ impl Query {
             | Self::Note { .. }
             | Self::BibTeX { .. }
             | Self::Attachment { .. }
+            | Self::Verify { .. }
+            | Self::Inspect { .. }
+            | Self::Manifest { .. }
             | Self::Duplicates => None,
         }
     }
@@ -177,6 +227,8 @@ impl Query {
     pub fn start(&self) -> usize {
         match self {
             Self::Collections { start }
+            | Self::Backups { start }
+            | Self::Standalone { start }
             | Self::References { start, .. }
             | Self::Search { start, .. }
             | Self::Children { start, .. } => *start,
@@ -211,7 +263,9 @@ impl Query {
             ) | (
                 Self::Detail { .. },
                 Self::References { .. } | Self::Search { .. } | Self::Duplicates
-            ) | (Self::Children { .. }, Self::Detail { .. })
+            ) | (Self::Verify { .. }, Self::Standalone { .. })
+                | (Self::Inspect { .. }, Self::Backups { .. })
+                | (Self::Children { .. }, Self::Detail { .. })
                 | (
                     Self::Note { .. },
                     Self::Children {
@@ -296,6 +350,7 @@ pub struct Reference {
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Creator {
+    pub creator_type: String,
     pub name: String,
     pub first_name: String,
     pub last_name: String,
@@ -372,6 +427,13 @@ pub enum Reply {
     Note(TextChunk),
     Attachment(AttachmentChunk),
     BibTeX(String),
+    Standalone(Page<Child>),
+    Verification(Verification),
+    Backups(archive::Backups),
+    Inspection(archive::Inspection),
+    Preview(archive::Preview),
+    Archive(archive::Verified),
+    ChangedManifest,
     Duplicates(DuplicateScan),
 }
 
@@ -441,6 +503,13 @@ impl Reply {
                 }
                 serde_json::from_value(data).map(|result: Export| Self::BibTeX(result.bibtex))
             }
+            Query::Standalone { .. } => serde_json::from_value(data).map(Self::Standalone),
+            Query::Verify { key, expected } => {
+                Verification::parse(key, expected, data).map(Self::Verification)
+            }
+            Query::Backups { .. } | Query::Inspect { .. } | Query::Manifest { .. } => {
+                archive::parse(query, data)
+            }
             Query::Duplicates => serde_json::from_value(data).map(Self::Duplicates),
         }
     }
@@ -450,7 +519,7 @@ impl Reply {
             Self::Collections(page) => page.next_start,
             Self::References(page) => page.next_start,
             Self::Search(page) => page.next_start,
-            Self::Children(_, page) => page.next_start,
+            Self::Children(_, page) | Self::Standalone(page) => page.next_start,
             Self::Note(chunk) => chunk.next_offset.filter(|next| {
                 !chunk.truncated
                     && chunk.offset.checked_add(chunk.text.encode_utf16().count()) == Some(*next)
@@ -465,7 +534,15 @@ impl Reply {
                         .and_then(|page| query.at(Position { page, offset: 0 }))
                 };
             }
-            Self::Detail(_) | Self::Duplicates(_) | Self::BibTeX(_) => None,
+            Self::Backups(page) => page.next_start,
+            Self::Detail(_)
+            | Self::Duplicates(_)
+            | Self::BibTeX(_)
+            | Self::Inspection(_)
+            | Self::Preview(_)
+            | Self::Archive(_)
+            | Self::ChangedManifest
+            | Self::Verification(_) => None,
         }?;
         (start > query.start()).then(|| query.page(start)).flatten()
     }

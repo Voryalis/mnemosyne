@@ -1,3 +1,6 @@
+mod chatgpt;
+mod overview;
+mod reader;
 mod research_view;
 
 use crate::{
@@ -18,6 +21,11 @@ use iced::{
 
 pub fn view(app: &App) -> Element<'_, Ui> {
     let t = app.palette();
+    if !app.show_reader_tools
+        && let Some(result) = app.current_text()
+    {
+        return reader::focused(app, result, t);
+    }
     let layout = app.layout();
     let narrow = layout.narrow();
     let toolbar_settings: Element<'_, Ui> = if narrow {
@@ -29,7 +37,7 @@ pub fn view(app: &App) -> Element<'_, Ui> {
                 Some(Ui::Navigate(Page::Settings)),
                 t.accent,
             ),
-            container(text("Settings · Alt+S").size(theme::SMALL))
+            container(text("Settings (Alt+S)").size(theme::SMALL))
                 .padding(4)
                 .style(move |_| t.surface(t.panel)),
             tooltip::Position::Bottom,
@@ -38,17 +46,21 @@ pub fn view(app: &App) -> Element<'_, Ui> {
     } else {
         action("Settings", t, Some(Ui::Navigate(Page::Settings)))
     };
+    let show_session = match app.page {
+        Page::Overview | Page::Setup => app.client.is_some(),
+        _ => true,
+    };
     let toolbar = container(
         row![
             icon(Icon::Mark, t.accent, 22),
-            heading("MNEMOSYNE", 16),
+            heading("Mnemosyne", 17),
             iced::widget::Space::new().width(Fill),
-            action(
+            (app.client.is_some() && app.page != Page::Overview).then(|| action(
                 "Check Zotero",
                 t,
-                (app.client.is_some() && app.activity.is_none()).then_some(Ui::Discover)
-            ),
-            action(backend_action(app), t, backend_control(app)),
+                app.activity.is_none().then_some(Ui::Discover)
+            )),
+            show_session.then(|| action(backend_action(app), t, backend_control(app))),
             toolbar_settings,
         ]
         .align_y(Alignment::Center)
@@ -149,9 +161,9 @@ fn sidebar(app: &App, t: Tokens, layout: Layout) -> Element<'_, Ui> {
     let mut groups = Column::new().spacing(if icons_only { 8 } else { 16 });
     if layout.narrow() {
         let label = if icons_only {
-            "Expand navigation · Alt+M"
+            "Expand navigation (Alt+M)"
         } else {
-            "Collapse navigation · Alt+M"
+            "Collapse navigation (Alt+M)"
         };
         groups = groups.push(tooltip(
             focus_button::wrap(
@@ -235,7 +247,7 @@ fn sidebar(app: &App, t: Tokens, layout: Layout) -> Element<'_, Ui> {
 
 fn content(app: &App, t: Tokens, layout: Layout) -> Element<'_, Ui> {
     let body = match app.page {
-        Page::Overview => overview(app, t),
+        Page::Overview => overview::overview(app, t),
         Page::Libraries => column![libraries(app, t, layout), research_view::workspace(app, t),]
             .spacing(12)
             .into(),
@@ -243,26 +255,28 @@ fn content(app: &App, t: Tokens, layout: Layout) -> Element<'_, Ui> {
         Page::Diagnostics => diagnostics(app, t),
         Page::Settings => settings(app, t, layout),
         Page::Setup => environment_setup(app, t),
-        Page::Research => research_view::workspace(app, t),
-        Page::Audit => unavailable(
-            "Desktop library health reporting is planned. Use MCP to inspect individual library records.",
-            t,
-        ),
-        Page::Duplicates => research_view::workspace(app, t),
-        Page::Evidence => unavailable(
-            "Use MCP to preview staged evidence and verify archive bytes, SHA-256 hashes and the compliance index.",
-            t,
-        ),
-        Page::Backup => unavailable(
-            "Use MCP to list private backups, preview recovery and confirm eligible restorations.",
-            t,
-        ),
+        Page::Research | Page::Audit | Page::Duplicates | Page::Evidence | Page::Backup => {
+            research_view::workspace(app, t)
+        }
     };
+    let max_width = match app.page {
+        Page::Overview => 840,
+        Page::Research | Page::Libraries | Page::Duplicates | Page::Audit | Page::Evidence => 1180,
+        _ => 920,
+    };
+    let title = (app.page != Page::Overview).then(|| heading(app.page.title(), 24));
     scrollable(
-        column![heading(app.page.title(), 24), body]
-            .spacing(16)
-            .padding(layout.padding())
-            .width(Fill),
+        container(
+            container(
+                column![title, body]
+                    .spacing(16)
+                    .padding(layout.padding())
+                    .width(Fill),
+            )
+            .width(Fill)
+            .max_width(max_width),
+        )
+        .center_x(Fill),
     )
     .id(crate::keyboard_focus::WORKSPACE)
     .width(Fill)
@@ -271,25 +285,16 @@ fn content(app: &App, t: Tokens, layout: Layout) -> Element<'_, Ui> {
 }
 
 fn panel<'a>(title: &'a str, body: impl Into<Element<'a, Ui>>, t: Tokens) -> Element<'a, Ui> {
-    container(column![
-        container(heading(title, theme::TEXT))
+    column![
+        container(heading(title, 15))
             .height(32)
-            .padding([0, 11])
+            .padding([0, 10])
             .align_y(Alignment::Center)
-            .width(Fill)
-            .style(move |_| t.surface(t.control)),
+            .width(Fill),
         divider(t),
         body.into(),
-    ])
+    ]
     .width(Fill)
-    .style(move |_| container::Style {
-        border: iced::Border {
-            color: t.border,
-            width: 1.0,
-            radius: theme::PANEL_RADIUS.into(),
-        },
-        ..t.surface(t.panel)
-    })
     .into()
 }
 
@@ -316,105 +321,6 @@ fn list_line<'a>(
         .into()
 }
 
-fn overview(app: &App, t: Tokens) -> Element<'_, Ui> {
-    let version = app
-        .client
-        .as_ref()
-        .map_or("Unavailable", |client| &client.version);
-    let info = column![
-        list_line("Backend version", version, t.text, false, t),
-        list_line(
-            "MCP session",
-            backend_status(app),
-            backend_color(app, t),
-            true,
-            t
-        ),
-        list_line(
-            "Zotero connectivity",
-            zotero_status(app, false),
-            t.text,
-            false,
-            t
-        ),
-        list_line("Access mode", "Read-only", t.text, true, t),
-        list_line(
-            "Discovered libraries",
-            if app.discovery == Some(true) {
-                app.libraries
-                    .iter()
-                    .filter(|library| library.read)
-                    .count()
-                    .to_string()
-            } else {
-                "Unavailable".into()
-            },
-            t.text,
-            false,
-            t
-        ),
-    ];
-    let setup = Some(Ui::Navigate(Page::Setup));
-    let (explanation, primary, secondary) = if app.libraries.iter().any(|library| library.read) {
-        (
-            "Browse collections and references, or press Ctrl+F to search.",
-            primary_action("Open libraries", t, Some(Ui::Navigate(Page::Libraries))),
-            action(
-                "Check Zotero",
-                t,
-                app.activity.is_none().then_some(Ui::Discover),
-            ),
-        )
-    } else if app.client.is_some() {
-        (
-            if app.discovery == Some(true) {
-                "Check that your Zotero key has read access to a personal or group library."
-            } else {
-                "Check Zotero to load library names and permissions."
-            },
-            primary_action(
-                "Check Zotero",
-                t,
-                app.activity.is_none().then_some(Ui::Discover),
-            ),
-            action("Setup", t, setup),
-        )
-    } else if app.needs_setup() {
-        (
-            "Choose a local backend and set up read access to your Zotero libraries.",
-            primary_action("Set up Zotero", t, setup),
-            action("Manual settings", t, Some(Ui::Navigate(Page::Settings))),
-        )
-    } else {
-        (
-            "Start a local read-only session, then check Zotero.",
-            primary_action(backend_action(app), t, backend_control(app)),
-            action("Setup", t, setup),
-        )
-    };
-    let (message, color) = match app.problem {
-        Some(problem) => (problem.description(), t.error),
-        None => (explanation, t.secondary),
-    };
-    column![
-        panel(
-            "Zotero workspace",
-            container(
-                column![
-                    text(message).size(theme::TEXT).color(color),
-                    row![primary, secondary].spacing(8).wrap(),
-                ]
-                .spacing(12)
-            )
-            .padding(12),
-            t
-        ),
-        panel("Workspace status", info, t),
-    ]
-    .spacing(12)
-    .into()
-}
-
 fn libraries(app: &App, t: Tokens, layout: Layout) -> Element<'_, Ui> {
     if app.discovery != Some(true) || app.libraries.is_empty() {
         let message = if app.discovery == Some(true) {
@@ -438,7 +344,7 @@ fn libraries(app: &App, t: Tokens, layout: Layout) -> Element<'_, Ui> {
                         container(
                             column![
                                 text(&library.name).size(theme::TEXT).width(Fill),
-                                text(format!("{}  ·  {}", library.alias, permissions(library)))
+                                text(format!("{}    {}", library.alias, permissions(library)))
                                     .size(theme::SMALL)
                                     .color(t.secondary)
                                     .width(Fill),
@@ -525,7 +431,7 @@ fn connections(app: &App, t: Tokens) -> Element<'_, Ui> {
         Some(false) => "Missing",
         None => "Checking",
     };
-    panel(
+    let backend = panel(
         "Local Java backend",
         column![
             list_line("Backend JAR", check, t.text, false, t),
@@ -558,15 +464,10 @@ fn connections(app: &App, t: Tokens) -> Element<'_, Ui> {
             .padding(11),
         ],
         t,
-    )
-}
-
-fn unavailable(message: &str, t: Tokens) -> Element<'_, Ui> {
-    panel(
-        "Desktop controls unavailable",
-        container(text(message).size(theme::TEXT).color(t.secondary)).padding(12),
-        t,
-    )
+    );
+    column![backend, chatgpt::controls(app, t)]
+        .spacing(15)
+        .into()
 }
 
 fn diagnostics(app: &App, t: Tokens) -> Element<'_, Ui> {
@@ -626,6 +527,8 @@ fn diagnostics(app: &App, t: Tokens) -> Element<'_, Ui> {
                 list_line("Tab / Shift+Tab", "Move focus", t.text, false, t),
                 list_line("Enter / Space", "Activate focused button", t.text, true, t),
                 list_line("Ctrl+F", "Find references", t.text, false, t),
+                list_line("F9", "Toggle reading view", t.text, true, t),
+                list_line("Alt+Left", "Go back one result", t.text, false, t),
             ],
             t
         ),
@@ -698,6 +601,12 @@ fn settings(app: &App, t: Tokens, layout: Layout) -> Element<'_, Ui> {
             app.draft.proxy.as_str(),
             Field::Proxy,
         ),
+        (
+            "Maintenance",
+            "Optional private directory, e.g. /home/me/maintenance",
+            app.draft.maintenance_dir.as_str(),
+            Field::Maintenance,
+        ),
     ];
     let inputs = fields.into_iter().fold(
         Column::new().spacing(8),
@@ -721,19 +630,49 @@ fn settings(app: &App, t: Tokens, layout: Layout) -> Element<'_, Ui> {
             }
         },
     );
+    let can_connect = app.jar_present == Some(true)
+        && !app.needs_setup()
+        && app.client.is_none()
+        && app.activity.is_none()
+        && app.draft.jar == app.config.jar
+        && app.draft.user == app.config.user
+        && app.draft.groups == app.config.groups
+        && app.draft.proxy == app.config.proxy
+        && app.draft.maintenance_dir == app.config.maintenance_dir;
     let mut details = column![
         inputs,
+        text("For archive checks and backups, enter an existing private directory you own (0700). Save and reconnect to use the bundled worker. Leave blank to disable it.")
+            .size(theme::SMALL).color(t.secondary),
+        text("Leave Proxy empty for direct HTTPS unless set at launch. For a proxy, enter a host and port such as socks5h://127.0.0.1:1080 or http://127.0.0.1:8080. Omit credentials.")
+            .size(theme::SMALL).color(t.secondary),
+        row![
+            text(if app.draft.manual_start { "Connect manually on launch" } else { "Connect on launch with a saved backend and library routes" })
+                .size(theme::TEXT).width(Fill),
+            action(if app.draft.manual_start { "Use automatic start" } else { "Use manual start" }, t, Some(Ui::ToggleManualStart)),
+        ].align_y(Alignment::Center).spacing(8),
         text("Save to approve the backend for the next session. Manage your Zotero key in Setup.")
             .size(theme::SMALL)
             .color(t.secondary),
         row![
             action("Setup", t, Some(Ui::Navigate(Page::Setup))),
+            can_connect.then(|| action("Connect to Zotero", t, app.can_start().then_some(Ui::Connect))),
             primary_action("Save settings", t, Some(Ui::Save)),
         ]
         .spacing(8)
         .wrap(),
     ]
     .spacing(12);
+    if app.activity.is_some() {
+        details = details.push(
+            text(backend_status(app))
+                .size(theme::TEXT)
+                .color(t.secondary),
+        );
+    } else if let Some(problem) = app.problem {
+        details = details.push(text(problem.description()).size(theme::TEXT).color(t.error));
+    } else if app.client.is_some() {
+        details = details.push(action("Overview", t, Some(Ui::Navigate(Page::Overview))));
+    }
     if let Some(note) = app.settings_message {
         details = details.push(text(note).size(theme::SMALL).color(t.secondary));
     }
@@ -984,22 +923,27 @@ fn environment_setup(app: &App, t: Tokens) -> Element<'_, Ui> {
         setup = setup.push(text(problem.description()).size(theme::TEXT).color(t.error));
     }
     if !app.needs_setup() {
-        let next = if app.libraries.iter().any(|library| library.read) {
+        let next = if app.activity.is_some() {
+            primary_action(backend_action(app), t, backend_control(app))
+        } else if app.libraries.iter().any(|library| library.read) {
             primary_action("Open libraries", t, Some(Ui::Navigate(Page::Libraries)))
         } else if app.client.is_some() {
             primary_action("Check Zotero", t, Some(Ui::Discover))
         } else {
-            primary_action(backend_action(app), t, backend_control(app))
+            primary_action(
+                "Connect to Zotero",
+                t,
+                (app.can_start() && app.jar_present == Some(true)).then_some(Ui::Connect),
+            )
         };
         setup = setup.push(next);
     }
-    setup
-        .push(panel("Local backend", container(candidates).padding(12), t))
-        .push(panel(
-            "Zotero authorization",
-            container(credential).padding(12),
-            t,
-        ))
-        .push(panel("Local environment", results, t))
-        .into()
+    let backend = panel("Local backend", container(candidates).padding(12), t);
+    let access = panel("Zotero authorization", container(credential).padding(12), t);
+    setup = if app.needs_setup() {
+        setup.push(backend).push(access)
+    } else {
+        setup.push(access).push(backend)
+    };
+    setup.push(panel("Local environment", results, t)).into()
 }

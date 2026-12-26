@@ -1,3 +1,5 @@
+mod worker;
+
 use crate::config::{self, Config};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -37,6 +39,7 @@ pub enum Problem {
     ZoteroDiscovery,
     ReadTool,
     AttachmentRead,
+    Maintenance,
 }
 
 impl Problem {
@@ -62,6 +65,9 @@ impl Problem {
             }
             Self::Protocol => "The backend returned an invalid or unsupported MCP response.",
             Self::Exited => "The owned Java process has exited. Start it again from Connections.",
+            Self::Maintenance => {
+                "Maintenance failed. Check Python 3.10+, the private folder, library access and selected records. For SOCKS, check PySocks."
+            }
             Self::AttachmentRead => {
                 "Could not read the attachment. Check that the file is synced, accessible and no larger than 25 MiB."
             }
@@ -97,6 +103,8 @@ pub struct Client {
     next_id: u64,
     pub version: String,
     _session_lock: Option<fs::File>,
+    pub worker: Option<worker::Bundle>,
+    pub access: Access,
 }
 
 impl std::fmt::Debug for Client {
@@ -208,33 +216,62 @@ pub async fn start(
     if (config.user == "auto" || config.groups == "auto") && key.is_none() {
         return Err(Problem::CredentialsUnavailable);
     }
-    let command = owned_java_command(&jar, config, key);
-    Client::launch_cancellable(command, REQUEST_TIMEOUT, Some(lock), async {
+    let directory = config.maintenance_dir.clone();
+    let access = Access { config, key };
+    let mut command = access.java(&jar);
+    // A missing private directory must not prevent ordinary library reads.
+    let worker = if directory.is_empty() {
+        None
+    } else {
+        tokio::task::spawn_blocking(move || worker::Bundle::prepare(directory))
+            .await
+            .ok()
+            .and_then(Result::ok)
+    };
+    if let Some(bundle) = &worker {
+        bundle.configure(&mut command);
+    }
+    let mut client = Client::launch_cancellable(command, REQUEST_TIMEOUT, Some(lock), async {
         let _ = cancel.await;
     })
-    .await
+    .await?;
+    client.worker = worker;
+    client.access = access;
+    Ok(client)
 }
 
-fn owned_java_command(jar: &Path, config: Config, key: Option<OsString>) -> Command {
-    let mut command = Command::new("java");
-    command
-        .env_clear()
-        .arg("-jar")
-        .arg(jar)
-        .arg("stdio")
-        .env("ZOTERO_USER_ID", config.user)
-        .env("ZOTERO_GROUP_IDS", config.groups)
-        .env("MNEMOSYNE_PROXY", config.proxy)
-        .env("MNEMOSYNE_ACCESS_MODE", "read-only");
-    for variable in ["PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR"] {
-        if let Some(value) = env::var_os(variable) {
-            command.env(variable, value);
+// Keep the verified session's exact routes and credential for its optional tunnel.
+// Never derive them from pending settings edits or a later keyring lookup.
+#[derive(Clone, Default)]
+pub struct Access {
+    pub config: Config,
+    pub key: Option<OsString>,
+}
+
+impl Access {
+    pub fn configure(&self, command: &mut Command) {
+        command
+            .env_clear()
+            .env("ZOTERO_USER_ID", &self.config.user)
+            .env("ZOTERO_GROUP_IDS", &self.config.groups)
+            .env("MNEMOSYNE_PROXY", &self.config.proxy)
+            .env("MNEMOSYNE_ACCESS_MODE", "read-only");
+        for variable in ["PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR"] {
+            if let Some(value) = env::var_os(variable) {
+                command.env(variable, value);
+            }
+        }
+        if let Some(key) = &self.key {
+            command.env("ZOTERO_API_KEY", key);
         }
     }
-    if let Some(key) = key {
-        command.env("ZOTERO_API_KEY", key);
+
+    fn java(&self, jar: &Path) -> Command {
+        let mut command = Command::new("java");
+        self.configure(&mut command);
+        command.arg("-jar").arg(jar).arg("stdio");
+        command
     }
-    command
 }
 
 fn session_lock(settings_path: &Path) -> Result<fs::File, Problem> {
@@ -297,6 +334,8 @@ impl Client {
             next_id: 0,
             version: String::new(),
             _session_lock: session_lock,
+            worker: None,
+            access: Access::default(),
         };
         let handshake = async {
             let reply = client.request("initialize", json!({
@@ -386,8 +425,15 @@ impl Client {
     }
 
     async fn tool_data(&mut self, name: &str, arguments: Value) -> Result<Value, Problem> {
+        let deadline = match name {
+            "verify_evidence_archive"
+            | "plan_evidence_archive"
+            | "list_backups"
+            | "inspect_backup" => Duration::from_secs(155),
+            _ => REQUEST_TIMEOUT,
+        };
         let value = timeout(
-            REQUEST_TIMEOUT,
+            deadline,
             self.request("tools/call", json!({"name": name, "arguments": arguments})),
         )
         .await
@@ -428,8 +474,14 @@ impl Client {
         library: &str,
         query: &crate::research::Query,
     ) -> Result<crate::research::Reply, Problem> {
+        if query.needs_worker() && (self.worker.is_none() || !query.valid_worker_request()) {
+            return Err(Problem::Maintenance);
+        }
         let (name, arguments) = query.call(library);
-        let data = self.tool_data(name, arguments).await?;
+        let data = match self.tool_data(name, arguments).await {
+            Err(Problem::ReadTool) if query.needs_worker() => return Err(Problem::Maintenance),
+            result => result?,
+        };
         crate::research::Reply::parse(query, data).map_err(|_| Problem::Protocol)
     }
 
@@ -444,19 +496,33 @@ impl Client {
             _ = cancel => Err(Problem::Canceled),
             reply = self.read(library, query) => reply,
         };
-        // An interrupted read may have consumed a partial frame.
+        self.finish_request(result).await
+    }
+
+    pub async fn discover_cancellable(
+        mut self,
+        cancel: tokio::sync::oneshot::Receiver<()>,
+    ) -> (Option<Self>, Result<Discovery, Problem>) {
+        let result = tokio::select! {
+            biased;
+            _ = cancel => Err(Problem::Canceled),
+            reply = self.discover() => reply,
+        };
+        self.finish_request(result).await
+    }
+
+    async fn finish_request<T>(
+        mut self,
+        result: Result<T, Problem>,
+    ) -> (Option<Self>, Result<T, Problem>) {
+        // Cancellation, malformed frames and timeouts leave the stream unsafe to reuse.
         if matches!(
             result,
             Err(Problem::Canceled | Problem::Timeout | Problem::Protocol | Problem::Exited)
         ) || self.exited()
         {
             self.stop().await;
-            let result = if result.is_ok() {
-                Err(Problem::Exited)
-            } else {
-                result
-            };
-            (None, result)
+            (None, result.and(Err(Problem::Exited)))
         } else {
             (Some(self), result)
         }
@@ -502,15 +568,15 @@ mod tests {
         let Some(jar) = env::var_os("MNEMOSYNE_TEST_BACKEND_JAR") else {
             return;
         };
-        let command = owned_java_command(
-            Path::new(&jar),
-            Config {
+        let command = Access {
+            config: Config {
                 groups: "42".to_owned(),
                 proxy: "http://127.0.0.1:1".to_owned(),
                 ..Config::default()
             },
-            None,
-        );
+            key: None,
+        }
+        .java(Path::new(&jar));
         let mut client = Client::launch(command, REQUEST_TIMEOUT).await.unwrap();
         assert_eq!(client.version, "0.1.0");
         let listing = client.request("tools/list", json!({})).await.unwrap();
@@ -549,6 +615,26 @@ mod tests {
                 offset: 0,
             },
             Query::BibTeX { key: key.into() },
+            Query::Standalone { start: 0 },
+            Query::Verify {
+                key: key.into(),
+                expected: "a".repeat(64),
+            },
+            Query::Backups { start: 0 },
+            Query::Inspect { id: "a".repeat(32) },
+            Query::Manifest {
+                id: "b".repeat(32),
+                root: key.into(),
+                preview: None,
+            },
+            Query::Manifest {
+                id: "b".repeat(32),
+                root: key.into(),
+                preview: Some(Box::new(crate::research::archive::Expected {
+                    plan: "a".repeat(64),
+                    files: vec!["b".repeat(64)],
+                })),
+            },
             Query::Duplicates,
         ];
         for (name, args) in queries
@@ -596,20 +682,27 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn checks_backend_version_and_stops_owned_process() {
+    async fn discovery_keeps_a_healthy_session_and_stops_on_cancellation() {
         let fixture = r#"read -r line
 printf '%s\n' '{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":"2025-03-26","capabilities":{"tools":{}},"serverInfo":{"name":"MNEMOSYNE","version":"0.1.0"}}}'
 read -r line
 read -r line
 printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"structuredContent":{"libraryDetails":[],"discoveryStatus":"ok"}}}'
 while read -r line; do :; done"#;
-        let mut client = Client::launch(command(fixture), REQUEST_TIMEOUT)
+        let client = Client::launch(command(fixture), REQUEST_TIMEOUT)
             .await
             .unwrap();
         assert_eq!(client.version, "0.1.0");
-        assert_eq!(client.discover().await.unwrap().discovery_status, "ok");
+        let (_cancel, receiver) = tokio::sync::oneshot::channel();
+        let (client, discovery) = client.discover_cancellable(receiver).await;
+        assert_eq!(discovery.unwrap().discovery_status, "ok");
+        let mut client = client.expect("successful discovery keeps the session open");
         assert!(!client.exited());
-        client.stop().await;
+        let (cancel, receiver) = tokio::sync::oneshot::channel();
+        cancel.send(()).unwrap();
+        let (client, result) = client.discover_cancellable(receiver).await;
+        assert!(client.is_none());
+        assert!(matches!(result, Err(Problem::Canceled)));
     }
 
     #[tokio::test]

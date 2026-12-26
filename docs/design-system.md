@@ -8,7 +8,8 @@ The source of truth is `desktop/src/theme.rs`. The Nivoryth palette preserves th
 | --- | --- |
 | Toolbar | 48 logical pixels, flat sidebar surface and one-pixel separator |
 | Sidebar | 48, 176 or 240 logical pixels by breakpoint, 32-pixel navigation rows and 16-pixel vector icons |
-| Workspace | Scrollable panels, thin rules, 8-pixel panel corners, 6-pixel control corners and alternating table rows |
+| Workspace | Flat sections with thin rules, 32-pixel action buttons, 4-pixel control corners and alternating table rows |
+| Reading view | Centered column up to 708 logical pixels, 26-pixel title, 18-pixel body with 1.6 line height and 15-pixel monospace BibTeX |
 | Text | 13-pixel interface text, 12-pixel secondary labels, 14-pixel reference titles and 24-pixel screen titles |
 | Status bar | 29 logical pixels and explicit technical status labels |
 

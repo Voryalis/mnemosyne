@@ -1,3 +1,5 @@
+mod archive;
+mod maintenance;
 use crate::{
     Activity, App, Page, Ui,
     research::{ChildKind, Query, Reply, valid_item_key},
@@ -120,9 +122,15 @@ pub(super) fn workspace(app: &App, t: Tokens) -> Element<'_, Ui> {
         } else if app.client.is_some() {
             "Check the Zotero connection to load readable libraries."
         } else {
-            "Start the backend and check Zotero to load readable libraries."
+            "Connect to Zotero from Overview to load your libraries."
         };
-        content = content.push(text(message).size(theme::TEXT).color(t.secondary));
+        content = content
+            .push(text(message).size(theme::TEXT).color(t.secondary))
+            .push(if ready {
+                primary_action("Check Zotero", t, Some(Ui::Discover))
+            } else {
+                action("Overview", t, Some(Ui::Navigate(Page::Overview)))
+            });
     } else {
         let picker = library_picker(app, t);
         content = match app.page {
@@ -156,6 +164,17 @@ pub(super) fn workspace(app: &App, t: Tokens) -> Element<'_, Ui> {
                     )
                 }
             }
+            Page::Audit => content.push(picker)
+                .push(text("Check titles, authors and dates in batches of 20 references. Some item types may omit these fields.").size(theme::TEXT).color(t.secondary))
+                .push(row![
+                    primary_action("Check references", t, enabled.then_some(Ui::Read(Query::References{collection:None,start:0}))),
+                    action("Duplicate scan", t, Some(Ui::Navigate(Page::Duplicates))),
+                ].spacing(8).wrap()),
+            Page::Evidence => content.push(picker)
+                .push(archive::controls(app, t, enabled))
+                .push(text("Single file check").size(theme::TEXT))
+                .push(action("Browse standalone files", t, enabled.then_some(Ui::Read(Query::Standalone{start:0})))),
+            Page::Backup => content.push(picker).push(archive::controls(app, t, enabled)),
             Page::Duplicates => content.push(picker).push(action(
                 "Scan first 100 references",
                 t,
@@ -274,6 +293,48 @@ fn research_result<'a>(
                     .is_empty()
                     .then_some("No collections on this page."),
             )
+        }
+        Reply::References(page) if app.page == Page::Audit => {
+            rows = maintenance::audit(page, query.start(), t, enabled);
+            ("Metadata review", None)
+        }
+        Reply::Backups(page) => {
+            rows = archive::backups(page, query.start(), t, enabled);
+            ("Private backups", None)
+        }
+        Reply::Inspection(entry) => {
+            rows = archive::inspection(entry, t);
+            ("Backup summary", None)
+        }
+        Reply::Preview(plan) => {
+            rows = archive::preview(plan, app, t, enabled);
+            ("Reviewed manifest", None)
+        }
+        Reply::Archive(report) => {
+            rows = archive::verified(report, t);
+            ("Archive verification", None)
+        }
+        Reply::ChangedManifest => {
+            rows = rows.push(
+                text("The response differs from the preview. Review the current manifest again.")
+                    .color(t.error),
+            );
+            ("Verification incomplete", None)
+        }
+        Reply::Standalone(page) => {
+            rows = maintenance::files(app, page, t, enabled);
+            (
+                "Standalone attachments",
+                page.items
+                    .is_empty()
+                    .then_some("No standalone attachments on this page."),
+            )
+        }
+        Reply::Verification(check) => {
+            if let Query::Verify { key, expected } = query {
+                rows = maintenance::comparison(check, key, expected, t);
+            }
+            ("File integrity", None)
         }
         Reply::References(page) => {
             for (index, item) in page.items.iter().enumerate() {
@@ -428,7 +489,7 @@ fn research_result<'a>(
                     .filter(|value| !value.is_empty())
                     .map(String::as_str)
                     .collect::<Vec<_>>()
-                    .join(" · ");
+                    .join("    ");
                 if *kind == ChildKind::Notes {
                     rows = rows.push(result_row(
                         title.to_owned(),
@@ -456,7 +517,7 @@ fn research_result<'a>(
                         let description = if description.is_empty() {
                             reason.to_owned()
                         } else {
-                            format!("{description} · {reason}")
+                            format!("{description}    {reason}")
                         };
                         (description, iced::widget::Space::new().into())
                     }
@@ -495,7 +556,7 @@ fn research_result<'a>(
                         column![
                             heading(&source.bibliography.title, 16)
                                 .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
-                            text(format!("{} · {}", source.item_key, doc.location()))
+                            text(format!("{}    {}", source.item_key, doc.location()))
                                 .size(theme::SMALL)
                                 .color(t.secondary),
                         ]
@@ -616,12 +677,16 @@ fn research_result<'a>(
         .last()
         .and_then(|&position| query.at(position));
     let next = reply.next(query);
-    let show_navigation = previous.is_some() || next.is_some() || !app.read_back.is_empty();
+    let show_navigation =
+        query.is_text() || previous.is_some() || next.is_some() || !app.read_back.is_empty();
     if show_navigation {
         let navigation = || {
             let mut controls = Row::new().spacing(8);
             if !app.read_back.is_empty() {
                 controls = controls.push(action("Back", t, enabled.then_some(Ui::BackToResults)));
+            }
+            if query.is_text() {
+                controls = controls.push(action("Reading view", t, Some(Ui::ToggleReader)));
             }
             if matches!(reply, Reply::Attachment(_)) {
                 let page = query.position().page;
@@ -681,7 +746,9 @@ fn research_result<'a>(
         };
         rows = column![navigation(), rows].spacing(2);
         let repeat_controls = match reply {
-            Reply::Detail(_) | Reply::BibTeX(_) => false,
+            Reply::Detail(_) | Reply::BibTeX(_) | Reply::Verification(_) | Reply::Inspection(_) => {
+                false
+            }
             Reply::Attachment(doc) => {
                 doc.chunk.text.len() > 350 || doc.chunk.text.lines().count() > 6
             }

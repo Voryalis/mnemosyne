@@ -113,7 +113,7 @@ impl AttachmentChunk {
     pub fn location(&self) -> String {
         match (self.page, self.total_pages) {
             (Some(page), Some(total)) => format!(
-                "PDF page {page} of {total} · Text offset {}",
+                "PDF page {page} of {total}    Text offset {}",
                 self.chunk.offset
             ),
             _ => format!("Text offset {}", self.chunk.offset),

@@ -46,6 +46,11 @@ pub struct Config {
     pub user: String,
     pub groups: String,
     pub proxy: String,
+    pub manual_start: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub chatgpt: bool,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub maintenance_dir: String,
 }
 
 pub fn config_path() -> Option<PathBuf> {
@@ -58,6 +63,12 @@ pub fn config_path() -> Option<PathBuf> {
 }
 
 impl Config {
+    pub fn connect_on_launch(&self) -> bool {
+        !self.manual_start
+            && !self.jar.is_empty()
+            && (!self.user.is_empty() || !self.groups.is_empty())
+    }
+
     pub fn load(path: &Path) -> io::Result<Self> {
         match check_private(path, false) {
             Ok(()) => {}
@@ -79,7 +90,15 @@ impl Config {
     pub fn save_backend(mut self, path: &Path) -> io::Result<()> {
         Self::update(path, |stored| {
             self.theme = stored.theme;
+            self.chatgpt = stored.chatgpt;
             self
+        })
+    }
+
+    pub fn save_chatgpt(path: &Path, enabled: bool) -> io::Result<()> {
+        Self::update(path, |mut stored| {
+            stored.chatgpt = enabled;
+            stored
         })
     }
 
@@ -104,11 +123,20 @@ impl Config {
     }
 
     pub fn validate(&self) -> Result<(), &'static str> {
-        if [&self.jar, &self.user, &self.groups, &self.proxy]
-            .into_iter()
-            .any(|value| value.len() > 2048 || value.chars().any(char::is_control))
+        if [
+            &self.jar,
+            &self.user,
+            &self.groups,
+            &self.proxy,
+            &self.maintenance_dir,
+        ]
+        .into_iter()
+        .any(|value| value.len() > 2048 || value.chars().any(char::is_control))
         {
             return Err("Settings must be single-line values of at most 2048 bytes.");
+        }
+        if !self.maintenance_dir.is_empty() && !Path::new(&self.maintenance_dir).is_absolute() {
+            return Err("Use an absolute path for the private maintenance directory.");
         }
         if !self.jar.is_empty() && !Path::new(&self.jar).is_absolute() {
             return Err("Use an absolute backend JAR path.");
@@ -200,6 +228,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_a_saved_profile_with_routes_can_connect_on_launch() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("desktop/settings.json");
+        let mut config = Config::load(&path).unwrap();
+        assert!(!config.connect_on_launch());
+        config.groups = "auto".into();
+        assert!(!config.connect_on_launch());
+        config.jar = "/saved/backend.jar".into();
+        config.groups.clear();
+        assert!(!config.connect_on_launch());
+        config.user = "42".into();
+        assert!(config.connect_on_launch());
+        config.manual_start = true;
+        config.save_backend(&path).unwrap();
+        Config::save_theme(&path, Preference::System).unwrap();
+        assert!(!Config::load(&path).unwrap().connect_on_launch());
+    }
+
+    #[test]
     fn defaults_to_nivoryth_and_persists_every_preference() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("desktop/config.json");
@@ -219,6 +266,8 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("desktop/settings.json");
         let stale = Config::load(&path).unwrap();
+        assert!(!stale.chatgpt);
+        Config::save_chatgpt(&path, true).unwrap();
         Config::save_theme(&path, Preference::AquaGraphite).unwrap();
         Config {
             jar: "/fixture/approved.jar".into(),
@@ -232,6 +281,9 @@ mod tests {
         Config::save_theme(&path, Preference::ObsidianGraphite).unwrap();
         let latest = Config::load(&path).unwrap();
         assert_eq!(latest.theme, Preference::ObsidianGraphite);
+        assert!(latest.chatgpt);
+        Config::save_chatgpt(&path, false).unwrap();
+        assert!(!Config::load(&path).unwrap().chatgpt);
         assert_eq!(latest.jar, "/fixture/approved.jar");
         assert_eq!(latest.groups, "42");
     }

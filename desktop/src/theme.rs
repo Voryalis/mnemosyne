@@ -90,15 +90,18 @@ const OBSIDIAN: Tokens = Tokens {
     warning: rgb(0xD1B78E),
     error: rgb(0xDBA0A6),
 };
+pub const READ_TITLE: u32 = 26;
+pub const READ_TEXT: u32 = 18;
+pub const READ_CODE: u32 = 15;
+pub const READ_WIDTH: u32 = 708;
 pub const TEXT: u32 = 13;
 pub const SMALL: u32 = 12;
 pub const TOOLBAR: u32 = 48;
 pub const STATUS: u32 = 29;
-pub const CONTROL: u32 = 29;
+pub const CONTROL: u32 = 32;
 pub const NAV_CONTROL: u32 = 32;
 pub const NAV_ICON: u32 = 16;
-pub const CONTROL_RADIUS: f32 = 6.0;
-pub const PANEL_RADIUS: f32 = 8.0;
+pub const CONTROL_RADIUS: f32 = 4.0;
 
 pub fn effective(preference: Preference, system: theme::Mode) -> Preference {
     match (preference, system) {

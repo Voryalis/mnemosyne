@@ -296,6 +296,12 @@ The [v0.1.2 Linux desktop preview](https://github.com/Voryalis/mnemosyne/release
 
 The desktop runs a local read-only Java session. Browse collections, search references, read notes and inspect duplicate candidates. Choose Nivoryth, Aqua Graphite or Obsidian Graphite. Existing MCP deployments and the Java v0.1.0 backend stay unchanged.
 
+### Development build
+
+The [desktop work in progress](https://github.com/Voryalis/mnemosyne/issues/16) connects once on launch when a profile already has an approved JAR and saved library routes. To opt out, choose **Settings → Use manual start → Save settings**. **Library audit** flags missing titles, authors and dates in pages of 20. **Evidence archives** compares a standalone Zotero file with a trusted SHA-256. For a reviewed archive, set an existing private maintenance directory in Settings and reconnect. The bundled Python worker can preview a staged manifest, verify its files and compliance index, and inspect backups for the selected library. The desktop cannot apply plans or restore backups.
+
+The development build can also start an existing [ChatGPT tunnel](docs/desktop-architecture.md#chatgpt-tunnel-on-linux). Enable it once in **Connections** after connecting to Zotero. The Linux preview in a successful desktop pull request run includes `launch.sh --install` to add an application menu shortcut. Keep the extracted folder in place.
+
 ### Try the Linux desktop preview
 
 Download the Linux x86_64 archive and checksum from the [release page](https://github.com/Voryalis/mnemosyne/releases/tag/v0.1.2). The desktop requires glibc 2.39 or newer and native display libraries. The backend requires Java 21. Run these commands from the directory containing both files.
