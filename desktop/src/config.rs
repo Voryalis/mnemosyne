@@ -47,6 +47,8 @@ pub struct Config {
     pub groups: String,
     pub proxy: String,
     pub manual_start: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub chatgpt: bool,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub maintenance_dir: String,
 }
@@ -88,7 +90,15 @@ impl Config {
     pub fn save_backend(mut self, path: &Path) -> io::Result<()> {
         Self::update(path, |stored| {
             self.theme = stored.theme;
+            self.chatgpt = stored.chatgpt;
             self
+        })
+    }
+
+    pub fn save_chatgpt(path: &Path, enabled: bool) -> io::Result<()> {
+        Self::update(path, |mut stored| {
+            stored.chatgpt = enabled;
+            stored
         })
     }
 
@@ -256,6 +266,8 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("desktop/settings.json");
         let stale = Config::load(&path).unwrap();
+        assert!(!stale.chatgpt);
+        Config::save_chatgpt(&path, true).unwrap();
         Config::save_theme(&path, Preference::AquaGraphite).unwrap();
         Config {
             jar: "/fixture/approved.jar".into(),
@@ -269,6 +281,9 @@ mod tests {
         Config::save_theme(&path, Preference::ObsidianGraphite).unwrap();
         let latest = Config::load(&path).unwrap();
         assert_eq!(latest.theme, Preference::ObsidianGraphite);
+        assert!(latest.chatgpt);
+        Config::save_chatgpt(&path, false).unwrap();
+        assert!(!Config::load(&path).unwrap().chatgpt);
         assert_eq!(latest.jar, "/fixture/approved.jar");
         assert_eq!(latest.groups, "42");
     }

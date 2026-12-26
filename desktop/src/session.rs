@@ -50,7 +50,7 @@ impl App {
     }
 
     pub(super) fn can_start(&self) -> bool {
-        self.saving.is_none() && !self.keyring_busy
+        self.saving.is_none() && !self.keyring_busy && !self.tunnel.saving
     }
 
     pub(super) fn cancel_operation(&mut self) {
@@ -64,6 +64,7 @@ impl App {
         let Some(client) = self.client.take() else {
             return Task::none();
         };
+        self.tunnel.stop();
         self.activity = Some(Activity::Stopping);
         Task::perform(client.stop(), |()| Message::Stopped)
     }
@@ -176,10 +177,15 @@ impl App {
             Err(problem) => self.record(problem),
         }
         self.client = client;
+        if self.client.is_some() && self.libraries.iter().any(|library| library.read) {
+            return self.start_tunnel();
+        }
+        self.tunnel.stop();
         Task::none()
     }
 
     pub(super) fn clear_session(&mut self) {
+        self.tunnel.stop();
         self.cancel = None;
         self.activity = None;
         self.discovery = None;

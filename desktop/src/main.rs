@@ -14,6 +14,7 @@ mod settings;
 mod setup;
 mod shortcuts;
 mod theme;
+mod tunnel;
 mod view;
 
 use backend::{Client, Discovery, Library, Problem};
@@ -99,6 +100,7 @@ enum Field {
 
 #[derive(Clone)]
 enum Ui {
+    Tunnel(tunnel::Action),
     Navigate(Page),
     ToggleSidebar,
     ToggleReader,
@@ -138,6 +140,7 @@ enum Ui {
 }
 
 enum Message {
+    Tunnel(tunnel::Event),
     Ui(Ui),
     SystemTheme(iced::theme::Mode),
     WindowSized(iced::Size),
@@ -171,6 +174,7 @@ const INITIAL_SIZE: iced::Size = iced::Size::new(1060.0, 702.0);
 
 #[derive(Default)]
 struct App {
+    tunnel: tunnel::Tunnel,
     config: Config,
     draft: Config,
     config_path: Option<PathBuf>,
@@ -284,6 +288,7 @@ impl App {
     fn open_page(&mut self, page: Page) -> Task<Message> {
         let navigating = self.page != page;
         if navigating {
+            self.tunnel.clear_input();
             self.key_input = String::new();
             self.confirm_key_removal = false;
         }
@@ -313,6 +318,7 @@ impl App {
     fn update(&mut self, message: Message) -> Task<Message> {
         let action = match message {
             Message::Ui(event) => self.handle_ui(event),
+            Message::Tunnel(event) => self.tunnel_event(event),
             Message::WindowSized(size) => {
                 self.layout = Some(Layout::at(size.width));
                 Task::none()
@@ -344,11 +350,12 @@ impl App {
             Message::CheckChild => self.check_child(),
             Message::Close => {
                 self.closing = true;
+                self.tunnel.stop();
                 self.cancel_operation();
                 Task::none()
             }
         };
-        if self.closing && self.activity.is_none() && self.can_start() {
+        if self.closing && self.activity.is_none() && self.can_start() && !self.tunnel.running() {
             return if self.client.is_some() {
                 self.stop()
             } else {
@@ -360,6 +367,7 @@ impl App {
 
     fn handle_ui(&mut self, event: Ui) -> Task<Message> {
         match event {
+            Ui::Tunnel(action) if self.page == Page::Connections => self.tunnel_action(action),
             Ui::Navigate(page) => self.open_page(page),
             Ui::ToggleReader if self.current_text().is_some() => {
                 self.show_reader_tools = !self.show_reader_tools;

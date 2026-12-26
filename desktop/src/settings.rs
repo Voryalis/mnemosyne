@@ -119,6 +119,7 @@ impl App {
             });
             if success {
                 snapshot.theme = latest_theme;
+                snapshot.chatgpt = self.config.chatgpt;
                 if kind == SaveKind::Bundle
                     && self.draft.jar.is_empty()
                     && self.draft.user.is_empty()

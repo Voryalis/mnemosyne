@@ -6,7 +6,8 @@ use tokio::{
     time::timeout,
 };
 
-const ATTRIBUTES: [&str; 4] = ["application", "mnemosyne-desktop", "credential", "zotero"];
+const ZOTERO: &str = "zotero";
+const TUNNEL: &str = "tunnel-mnemosyne";
 pub const ZOTERO_KEYS: &str = "https://www.zotero.org/settings/keys";
 
 #[derive(Clone, Copy)]
@@ -40,7 +41,7 @@ pub fn valid_key(value: &str) -> bool {
     (1..=256).contains(&value.len()) && value.bytes().all(|byte| byte.is_ascii_alphanumeric())
 }
 
-fn command(operation: &str) -> Command {
+fn command(operation: &str, credential: &str) -> Command {
     let mut cmd = Command::new("/usr/bin/secret-tool");
     cmd.env_clear().arg(operation);
     for variable in ["DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR", "HOME"] {
@@ -49,9 +50,13 @@ fn command(operation: &str) -> Command {
         }
     }
     if operation == "store" {
-        cmd.arg("--label=MNEMOSYNE Zotero key");
+        cmd.arg(if credential == TUNNEL {
+            "--label=MNEMOSYNE tunnel runtime key"
+        } else {
+            "--label=MNEMOSYNE Zotero key"
+        });
     }
-    cmd.args(ATTRIBUTES);
+    cmd.args(["application", "mnemosyne-desktop", "credential", credential]);
     cmd
 }
 
@@ -96,17 +101,31 @@ async fn run(mut cmd: Command, secret: Option<String>) -> Result<String, Error> 
 pub async fn change(action: Change, secret: String) -> Result<(), Error> {
     match action {
         Change::Store if valid_key(&secret) => {
-            run(command("store"), Some(secret)).await.map(|_| ())
+            run(command("store", ZOTERO), Some(secret)).await.map(|_| ())
         }
-        Change::Remove => run(command("clear"), None).await.map(|_| ()),
+        Change::Remove => run(command("clear", ZOTERO), None).await.map(|_| ()),
         Change::Store => Err(Error::Failed),
     }
 }
 
 pub async fn lookup() -> Option<std::ffi::OsString> {
-    let output = run(command("lookup"), None).await.ok()?;
+    let output = run(command("lookup", ZOTERO), None).await.ok()?;
     let key = output.trim_end_matches(['\r', '\n']);
     valid_key(key).then(|| key.into())
+}
+
+pub async fn store_runtime_key(key: String) -> Result<(), Error> {
+    run(command("store", TUNNEL), Some(key)).await.map(|_| ())
+}
+
+pub async fn runtime_key() -> Option<String> {
+    let output = run(command("lookup", TUNNEL), None).await.ok()?;
+    let key = output.trim_end_matches(['\r', '\n']);
+    (!key.is_empty()).then(|| key.to_owned())
+}
+
+pub async fn forget_runtime_key() -> Result<(), Error> {
+    run(command("clear", TUNNEL), None).await.map(|_| ())
 }
 
 #[cfg(test)]
@@ -145,6 +164,10 @@ mod tests {
                 .await
                 .is_ok()
         );
+        store_runtime_key("fixture-runtime_01".into()).await.unwrap();
+        assert_eq!(runtime_key().await.as_deref(), Some("fixture-runtime_01"));
+        forget_runtime_key().await.unwrap();
+        assert!(runtime_key().await.is_none());
         let first = std::ffi::OsStr::new("FixtureFirst123");
         assert_eq!(lookup().await.as_deref(), Some(first));
         assert!(

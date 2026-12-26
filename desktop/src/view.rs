@@ -1,3 +1,4 @@
+mod chatgpt;
 mod overview;
 mod reader;
 mod research_view;
@@ -430,7 +431,7 @@ fn connections(app: &App, t: Tokens) -> Element<'_, Ui> {
         Some(false) => "Missing",
         None => "Checking",
     };
-    panel(
+    let backend = panel(
         "Local Java backend",
         column![
             list_line("Backend JAR", check, t.text, false, t),
@@ -463,7 +464,8 @@ fn connections(app: &App, t: Tokens) -> Element<'_, Ui> {
             .padding(11),
         ],
         t,
-    )
+    );
+    column![backend, chatgpt::controls(app, t)].spacing(15).into()
 }
 
 fn diagnostics(app: &App, t: Tokens) -> Element<'_, Ui> {

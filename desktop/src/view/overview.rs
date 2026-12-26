@@ -172,7 +172,16 @@ pub(super) fn overview(app: &App, t: Tokens) -> Element<'_, Ui> {
     if count > 0 && app.client.is_some() {
         content = content.push(libraries);
     }
-    content = content.push(status);
+    content = content.push(status).push(
+        row![
+            text(app.tunnel.status.label(app.config.chatgpt))
+                .size(theme::TEXT)
+                .color(t.secondary)
+                .width(Fill),
+            action("ChatGPT tunnel", t, Some(Ui::Navigate(Page::Connections))),
+        ]
+        .align_y(Alignment::Center),
+    );
     container(content)
         .max_width(800)
         .width(Fill)

@@ -555,3 +555,19 @@ fn removing_a_key_requires_two_setup_actions_without_navigation() {
     let _ = app.update(remove());
     assert!(app.keyring_busy && !app.confirm_key_removal);
 }
+
+#[test]
+fn tunnel_requires_opt_in_and_drops_secret_input_on_navigation() {
+    let mut app = App::default();
+    let _ = app.update(Message::Ui(Ui::Tunnel(tunnel::Action::Enable)));
+    assert!(!app.config.chatgpt && !app.tunnel.running());
+    let _ = app.update(Message::Ui(Ui::Navigate(Page::Connections)));
+    let _ = app.update(Message::Ui(Ui::Tunnel(tunnel::Action::Edit("fixture".into()))));
+    assert_eq!(app.tunnel.input, "fixture");
+    let _ = app.update(Message::Ui(Ui::Navigate(Page::Overview)));
+    assert!(app.tunnel.input.is_empty());
+    let _ = app.update(Message::Tunnel(tunnel::Event::Saved(true, Err("denied"))));
+    assert!(!app.config.chatgpt && !app.tunnel.running());
+    let _ = app.update(Message::Tunnel(tunnel::Event::Saved(true, Ok(()))));
+    assert!(app.config.chatgpt && !app.tunnel.running());
+}

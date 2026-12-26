@@ -104,6 +104,7 @@ pub struct Client {
     pub version: String,
     _session_lock: Option<fs::File>,
     pub worker: Option<worker::Bundle>,
+    pub access: Access,
 }
 
 impl std::fmt::Debug for Client {
@@ -216,7 +217,8 @@ pub async fn start(
         return Err(Problem::CredentialsUnavailable);
     }
     let directory = config.maintenance_dir.clone();
-    let mut command = owned_java_command(&jar, config, key);
+    let access = Access { config, key };
+    let mut command = access.java(&jar);
     // A missing private directory must not prevent ordinary library reads.
     let worker = if directory.is_empty() {
         None
@@ -234,29 +236,42 @@ pub async fn start(
     })
     .await?;
     client.worker = worker;
+    client.access = access;
     Ok(client)
 }
 
-fn owned_java_command(jar: &Path, config: Config, key: Option<OsString>) -> Command {
-    let mut command = Command::new("java");
-    command
-        .env_clear()
-        .arg("-jar")
-        .arg(jar)
-        .arg("stdio")
-        .env("ZOTERO_USER_ID", config.user)
-        .env("ZOTERO_GROUP_IDS", config.groups)
-        .env("MNEMOSYNE_PROXY", config.proxy)
-        .env("MNEMOSYNE_ACCESS_MODE", "read-only");
-    for variable in ["PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR"] {
-        if let Some(value) = env::var_os(variable) {
-            command.env(variable, value);
+// Keep the verified session's exact routes and credential for its optional tunnel.
+// Never derive them from pending settings edits or a later keyring lookup.
+#[derive(Clone, Default)]
+pub struct Access {
+    pub config: Config,
+    pub key: Option<OsString>,
+}
+
+impl Access {
+    pub fn configure(&self, command: &mut Command) {
+        command
+            .env_clear()
+            .env("ZOTERO_USER_ID", &self.config.user)
+            .env("ZOTERO_GROUP_IDS", &self.config.groups)
+            .env("MNEMOSYNE_PROXY", &self.config.proxy)
+            .env("MNEMOSYNE_ACCESS_MODE", "read-only");
+        for variable in ["PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR"] {
+            if let Some(value) = env::var_os(variable) {
+                command.env(variable, value);
+            }
+        }
+        if let Some(key) = &self.key {
+            command.env("ZOTERO_API_KEY", key);
         }
     }
-    if let Some(key) = key {
-        command.env("ZOTERO_API_KEY", key);
+
+    fn java(&self, jar: &Path) -> Command {
+        let mut command = Command::new("java");
+        self.configure(&mut command);
+        command.arg("-jar").arg(jar).arg("stdio");
+        command
     }
-    command
 }
 
 fn session_lock(settings_path: &Path) -> Result<fs::File, Problem> {
@@ -320,6 +335,7 @@ impl Client {
             version: String::new(),
             _session_lock: session_lock,
             worker: None,
+            access: Access::default(),
         };
         let handshake = async {
             let reply = client.request("initialize", json!({
@@ -552,15 +568,15 @@ mod tests {
         let Some(jar) = env::var_os("MNEMOSYNE_TEST_BACKEND_JAR") else {
             return;
         };
-        let command = owned_java_command(
-            Path::new(&jar),
-            Config {
+        let command = Access {
+            config: Config {
                 groups: "42".to_owned(),
                 proxy: "http://127.0.0.1:1".to_owned(),
                 ..Config::default()
             },
-            None,
-        );
+            key: None,
+        }
+        .java(Path::new(&jar));
         let mut client = Client::launch(command, REQUEST_TIMEOUT).await.unwrap();
         assert_eq!(client.version, "0.1.0");
         let listing = client.request("tools/list", json!({})).await.unwrap();
