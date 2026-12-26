@@ -12,7 +12,7 @@ MNEMOSYNE uses a compositor-managed window with a compact toolbar, sidebar, scro
 | Duplicates | Read-only candidates and matching fields from a bounded scan of the first 100 references |
 | Other maintenance | Explanations of future desktop workflows, with the released MCP tools available separately |
 | Environment setup | Cached discovery, reviewed backend and route drafts, masked key management, and explicit start, check and library navigation |
-| Connections | JAR availability, managed process controls and a Zotero discovery check |
+| Connections | JAR availability, local backend controls, Zotero discovery and optional ChatGPT tunnel setup with separate local and network status |
 | Diagnostics | Latest bounded code, remediation and key bindings |
 | Settings | Instant theme switching and editable JAR, library and proxy settings |
 | Status bar | Backend state, Zotero discovery state, access mode and desktop version |

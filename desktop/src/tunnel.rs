@@ -110,7 +110,7 @@ impl Tunnel {
     }
 
     pub fn clear_input(&mut self) {
-        self.input.clear();
+        self.input = String::new();
         self.confirm_forget = false;
     }
 }
@@ -155,7 +155,15 @@ impl App {
                     self.tunnel.input = input;
                 }
             }
-            Action::Retry => return self.start_tunnel(),
+            Action::Retry if self.config.chatgpt => {
+                if self.needs_setup() {
+                    return self.open_page(crate::Page::Setup);
+                }
+                if !self.libraries.iter().any(|library| library.read) {
+                    return self.connect();
+                }
+                return self.start_tunnel();
+            }
             Action::Forget if !self.config.chatgpt => {
                 if !self.tunnel.confirm_forget {
                     self.tunnel.confirm_forget = true;

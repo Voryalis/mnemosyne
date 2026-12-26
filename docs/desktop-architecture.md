@@ -7,6 +7,7 @@ The desktop uses one Rust crate. Iced delivers each event to `App::update` in `m
 | Setup | [setup.rs](../desktop/src/setup.rs) | Review discovered JARs, prepare routes and handle keyring changes |
 | Settings | [settings.rs](../desktop/src/settings.rs) | Keep draft and approved settings separate, serialize saves and preserve the current theme |
 | Session | [session.rs](../desktop/src/session.rs) | Coordinate the launch probe, manual start, discovery, cancellation and shutdown |
+| ChatGPT | [tunnel.rs](../desktop/src/tunnel.rs) and [process.rs](../desktop/src/tunnel/process.rs) | Save the opt-in, supervise the profile and report local readiness separately from recent OpenAI errors |
 | Research | [reading.rs](../desktop/src/reading.rs) | Select readable libraries, validate evidence requests, track results and restore reading positions |
 | Transport | [backend.rs](../desktop/src/backend.rs) | Own the child process and MCP stream. Discard a session after cancellation, timeout or protocol failure |
 | Presentation | [view.rs](../desktop/src/view.rs) | Render screens and emit UI events |
@@ -19,12 +20,14 @@ flowchart LR
     Desktop -->|"Lookup"| Keyring["Linux Secret Service"]
     Desktop --> Settings["Private desktop settings"]
     Java -->|"Read-only discovery"| Zotero["Zotero API"]
-    External["Existing MCP deployments"] --> Zotero
+    Desktop -->|"Optional"| Tunnel["tunnel-client"]
+    Tunnel -->|"Profile command"| Server["Separate stdio server"]
+    Server --> Zotero
 ```
 
-The desktop starts a trusted local Java JAR with `java -jar … stdio` on request or once at launch for an approved profile. It owns both ends of the session and tracks its own child handle. A per-profile operating-system file lock prevents simultaneous desktop-owned sessions in the same profile. The desktop uses no network listener or HTTP service token. External MCP deployments and tunnels are independently managed. A separate stdio process has no local port conflict with them.
+The desktop starts a trusted local Java JAR with `java -jar … stdio` on request or once at launch for an approved profile. It owns both ends of the session and tracks its own child handle. A per-profile operating-system file lock prevents simultaneous desktop-owned sessions in the same profile. The local Java session uses no network listener or HTTP service token. Other deployments retain their own lifecycle.
 
-Readiness requires a valid MCP initialize response with compatible protocol, backend identity, version and tool capability. Automatic and manual connection checks call `refresh_libraries` and display its discovery status and returned permission flags. The Java API groups authentication, proxy and upstream failures under one discovery outcome, which the UI reports with actionable checks. Manage tunnels externally.
+Readiness requires a valid MCP initialize response with compatible protocol, backend identity, version and tool capability. Automatic and manual connection checks call `refresh_libraries` and display its discovery status and returned permission flags. The Java API groups authentication, proxy and upstream failures under one discovery outcome, which the UI reports with actionable checks.
 
 Tokio runs subprocess I/O away from the event thread. Startup and discovery have bounded waits, frames have a byte cap, and the UI allows one active operation. Canceling startup or a connection check closes the owned session. Startup retains the profile lock while cleaning up the child after cancellation, timeout, or a rejected handshake. Stop sends EOF, waits two seconds, then terminates the owned child if it remains. A three-second process check runs only while an owned session is ready. All process supervision uses the owned child handle.
 
@@ -62,7 +65,20 @@ At launch, an existing profile with a saved JAR and at least one saved library r
 
 **Connect to Zotero** starts the owned backend and checks library access after a successful handshake. Canceling startup clears that request. A missing credential leads to the masked field in Setup. A successful check lists readable libraries with a search action for each. The Overview shortcut for duplicate scanning opens the library selector before running a scan.
 
-External MCP and tunnel processes stay outside desktop supervision. Distribution will prefer bundled components before retiring Java and Python runtime discovery as the Rust migration completes.
+## ChatGPT tunnel on Linux
+
+This option requires an existing **mnemosyne** tunnel profile and its ChatGPT connection. The desktop never creates, edits or deletes a profile. Its Java session and the tunnel each use a separate stdio process. Check that the JAR named in the profile still exists, even after upgrading the desktop.
+
+1. Approve the local backend and connect to Zotero. Use a key scoped to read the intended libraries. Save it in **Setup** if you normally enter it in a terminal.
+2. Open **Connections → ChatGPT tunnel**. Enter the tunnel runtime key you previously supplied as `CONTROL_PLANE_API_KEY` and choose **Save and enable**. **Enable with existing key** uses an exported key or a previously saved entry. Environment keys take priority. A shortcut launched outside a terminal may have a different environment.
+3. Keep the desktop open. **Ready locally** means the local endpoint returned HTTP 200 and `ready`. Ask ChatGPT to list libraries through Mnemosyne to check the full connection. A control-plane warning in the last 30 seconds takes priority over local readiness.
+4. **Disable tunnel** stops the desktop-owned process and disables future starts. **Forget stored key** removes the separate runtime key from Linux Secret Service after confirmation. Neither action removes the Zotero key.
+
+The saved `chatgpt` preference defaults to false. With this enabled, a successful discovery of at least one readable library starts `tunnel-client run --profile mnemosyne`. Manual backend startup still requires a Zotero check. The desktop looks for `tunnel-client/mnemosyne.yaml` in the XDG configuration directory (default `~/.config`). It looks for the executable in `~/.local/opt/tunnel-client`, `~/.local/bin`, `/usr/local/bin` and `/usr/bin`. Both files must be protected against group and other writes.
+
+Only enable a trusted profile. The client receives the runtime key, the active session’s Zotero key, library routes, proxy and read-only access mode. The profile controls the actual server command and can override its environment. Inherited HTTPS proxy and bypass variables apply to the tunnel. Linux Secret Service stores the two keys separately. Settings, command arguments and application diagnostics exclude both keys.
+
+The supported health address is `127.0.0.1:8081`. An occupied port prevents startup. Leave externally managed tunnels running or stop them separately before choosing **Retry**. The desktop never adopts a listener. Losing the local session, losing readable grants on recheck, stopping the backend or closing the window stops the owned tunnel. A failed tunnel leaves local browsing available.
 
 ## Read-only research
 

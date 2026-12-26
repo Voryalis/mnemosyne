@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import subprocess
 import tempfile
 import time
@@ -87,15 +88,42 @@ def verify_tunnel(root, binary, env, key, focus):
     launch.write_text(TUNNEL)
     launch.chmod(0o700)
     config = root / "mnemosyne-desktop/settings.json"
-    config.write_text(json.dumps({"jar": str(root / "approved.jar"), "groups": "42", "chatgpt": True}))
+    settings = {"jar": str(root / "approved.jar"), "groups": "42"}
     log = root / "tunnel.log"
+    discovered = root / "starts.discovered"
     env = dict(env, CONTROL_PLANE_API_KEY="SyntheticRuntimeKey")
-    with process([binary, "--display-backend", "x11"], env=env) as app:
+    command = [binary, "--display-backend", "x11"]
+
+    def check_no_launch():
+        discovered.unlink(missing_ok=True)
+        with process(command, env=env) as app:
+            visible_window(app.pid, env)
+            until(discovered.exists, "Zotero discovery without a new tunnel")
+            time.sleep(0.5)
+            if log.exists():
+                raise AssertionError("Unexpected tunnel launch")
+
+    config.write_text(json.dumps(settings))
+    check_no_launch()
+    config.write_text(json.dumps(dict(settings, chatgpt=True)))
+    with socket.create_server(("127.0.0.1", 8081)) as listener:
+        check_no_launch()
+        listener.settimeout(2)
+        connection, _ = listener.accept()
+        with connection:
+            connection.settimeout(2)
+            if connection.recv(1):
+                raise AssertionError("Desktop sent data to the existing listener")
+    print("Opt-out and occupied port both prevented a tunnel launch.")
+
+    with process(command, env=env) as app:
         target = visible_window(app.pid, env)
         until(log.exists, "tunnel startup after discovery")
         focus(target)
+        discovered.unlink(missing_ok=True)
         key("alt+r")
-        time.sleep(0.5)
+        until(discovered.exists, "Zotero recheck without a second tunnel")
+        time.sleep(0.3)
         key("alt+b")
         until((root / "tunnel.stopped").exists, "tunnel shutdown with the backend")
         if len(log.read_text().splitlines()) != 1:

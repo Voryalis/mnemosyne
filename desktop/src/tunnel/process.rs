@@ -276,13 +276,17 @@ mod tests {
             sleep(Duration::from_millis(100)).await;
             stop.send(()).unwrap();
         };
-        let run = monitor(ADDRESS, command, cancel, &mut output);
+        let port = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = port.local_addr().unwrap();
+        drop(port);
+        let run = monitor(address, command, cancel, &mut output);
         let (status, ()) = timeout(Duration::from_secs(5), async { tokio::join!(run, send) })
             .await
             .unwrap();
         assert_eq!(status, Status::Idle);
         let (_stop, cancel) = oneshot::channel();
-        let result = monitor(ADDRESS, Command::new("/bin/false"), cancel, &mut output).await;
+        let failed = Command::new("/bin/false");
+        let result = monitor(address, failed, cancel, &mut output).await;
         assert_eq!(result, Status::Exited);
     }
 }
