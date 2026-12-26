@@ -22,12 +22,18 @@ flowchart LR
 | --- | --- |
 | `Config` | Environment parsing, library allowlist and outbound proxy selection |
 | `Main`, `HttpEndpoint` | Transport startup, HTTP loopback binding, bearer authentication and header validation |
-| `ResearchTools` | MCP schemas, input validation, Zotero workflows and citation mapping |
+| [ResearchTools](../src/main/java/io/mnemosyne/ResearchTools.java) | Register the library, reference, document and maintenance tool groups |
+| [ToolRegistry](../src/main/java/io/mnemosyne/ToolRegistry.java) | Build MCP schemas and annotations, dispatch requests and filter credentials from responses |
+| [ReadRequest](../src/main/java/io/mnemosyne/ReadRequest.java) | Resolve one library per read and validate keys, offsets and limits |
+| [ReferenceQueries](../src/main/java/io/mnemosyne/ReferenceQueries.java) | Browse, search, scan for duplicates and export BibTeX |
+| [DocumentQueries](../src/main/java/io/mnemosyne/DocumentQueries.java) and [Citations](../src/main/java/io/mnemosyne/Citations.java) | Read notes and attachments, verify bytes and resolve parent citations |
 | `Zotero` | Read-only API requests, query encoding, pagination, rate control, and bounded download |
 | `Libraries`, `Maintenance` | Live authorization checks and bounded Java-to-worker requests |
 | Python maintenance worker | Preview, confirmed writes, evidence verification and guarded recovery |
 | `Documents` | Page extraction, DOCX and XLSX parsing, and bounded text windows |
 | `Duplicates` | DOI, URL, and title normalization and candidate grouping |
+
+A single tool call uses one library for every page, attachment and parent citation it requests. The next call resolves the library again. Zotero still authorizes each upstream request. Maintenance uses a separate permission check immediately before worker dispatch.
 
 ## Trust boundaries
 

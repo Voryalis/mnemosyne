@@ -1,6 +1,6 @@
 # Opt-in Zotero maintenance (experimental)
 
-This guide covers the standalone Python 3.10+ CLI. MNEMOSYNE defaults to read-only access and also supports guarded maintenance through MCP when the deployment explicitly enables writes and Zotero authorizes the selected library. See the [MCP maintenance setup](../README.md#library-maintenance) and [disposable-group verification](release-verification.md). Never commit credentials, backups or private research data.
+This guide covers the standalone Python 3.10+ CLI. MNEMOSYNE defaults to read-only access and also supports guarded maintenance through MCP when the deployment explicitly enables writes and Zotero authorizes the selected library. See the [MCP maintenance setup](mcp.md#library-maintenance) and [disposable-group verification](release-verification.md). Never commit credentials, backups or private research data.
 
 Create a restricted group-write key at https://www.zotero.org/settings/keys. When `ZOTERO_API_KEY` is unset, the utility prompts for the key with hidden input. On a POSIX terminal, it displays one bullet per character and accepts typing or paste. Press Enter to submit, Backspace to correct a character, or Ctrl+C or Ctrl+D to cancel.
 

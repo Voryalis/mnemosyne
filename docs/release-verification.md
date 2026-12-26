@@ -4,7 +4,7 @@
 
 The existing standalone evidence tests cover manifest hashes, changed inputs, upload readback, lost registration acknowledgement, idempotency and verification without writes. Existing worker tests use mocked API methods to cover cleanup backups, protected records, partial merge recovery and versioned restoration. Java tests exercise live-permission decisions against fixtures and check the worker request and diagnostics contracts.
 
-The release-readiness tests drive the Python worker's JSON entry point with synthetic Zotero API and storage responses and a fresh private state directory. They exercise interrupted evidence uploads, fresh-plan retries, independent byte verification, idempotency, a partial cleanup after an HTTP 403, exact confirmations, stale recovery versions and guarded restoration. These tests simulate upstream behavior. Live write and recovery verification is pending.
+The release-readiness tests drive the Python worker's JSON entry point with synthetic Zotero API and storage responses and a fresh private state directory. They exercise interrupted evidence uploads, fresh-plan retries, independent byte verification, idempotency, a partial cleanup after an HTTP 403, exact confirmations, stale recovery versions and guarded restoration. These tests simulate upstream behavior. See the [release results](#release-results) for the separate live run.
 
 ## Prepare a disposable Zotero group
 
@@ -93,7 +93,7 @@ mnemosyne_release_verification
 functions --erase mnemosyne_release_verification
 ```
 
-The setup uses direct HTTPS. To repeat through SOCKS5, install the optional dependency in the worker interpreter and replace the empty `MNEMOSYNE_PROXY` assignment with your SOCKS5 endpoint before running the function. [SOCKS5 setup](../README.md#socks5-setup)
+The setup uses direct HTTPS. To repeat through SOCKS5, install the optional dependency in the worker interpreter and replace the empty `MNEMOSYNE_PROXY` assignment with your SOCKS5 endpoint before running the function. [SOCKS5 setup](mcp.md#socks5-setup)
 
 ## Exercise MCP against the test group
 
@@ -123,3 +123,32 @@ Submit each tool and its arguments using this JSON shape. Substitute values for 
 To verify a live version conflict, after step 11 edit the synthetic trashed note only if your Zotero client supports it. Alternatively restore the synthetic note manually in Zotero and sync. Apply the stale recovery plan and expect rejection before an additional backup or write. If you used manual restoration, repeat steps 8–13 with fresh plans and backup IDs to complete the guarded restoration check. The simulated suite covers HTTP 403 and interruption deterministically.
 
 Record the checkout commit, date, pass/fail for each row, Zotero item and backup counts, and redacted diagnostic codes. Exit the session, revoke the disposable API key and retain the private state only as long as needed for review. If an operation stops after creating a backup, inspect it and compare actual group state before proceeding. For an interrupted evidence upload, stage the same reviewed manifest and get a fresh plan. For interrupted cleanup, preview recovery from the original cleanup backup first.
+
+## Release results
+
+The following live checks were completed on 29 November 2026 against the deployment of [`4e9d2ee`](https://github.com/Voryalis/mnemosyne/commit/4e9d2eeceba59ddf93c9e62509dbe7fc1fe88c64).
+
+| Check | Result |
+| --- | --- |
+| Java 21, Python 3.10 and Python 3.14 CI | [Passed](https://github.com/Voryalis/mnemosyne/actions/runs/46273519145) |
+| Library discovery and permissions | Passed across five configured libraries |
+| SOCKS5 child-note cleanup previews | Passed across all five |
+| Backup listing | Passed across all five |
+| Bibliographic duplicate detection | Passed across all five |
+| Duplicate consolidation preview | Preview passed without applying changes |
+| Structured diagnostic errors | Verified with a rejected parent selection |
+| Live evidence archiving and backup recovery | Passed on 30 November 2026 in an isolated disposable group |
+| First versioned release | [Published v0.1.0](https://github.com/Voryalis/mnemosyne/releases/tag/v0.1.0) |
+
+No Zotero records were modified during the 29 November deployment checks.
+
+### Release verification — 30 November 2026
+
+The release candidate at [`081c461`](https://github.com/Voryalis/mnemosyne/commit/081c461bfce8ae8d6d40a69da9eae777d0ed9bbc) passed [CI](https://github.com/Voryalis/mnemosyne/actions/runs/46354524785) (29 Java tests and 54 Python tests). All 13 live MCP verification steps passed in a dedicated private test group using synthetic records and a restricted key. The operator also confirmed manual attachment and index verification.
+
+- Invalid confirmation rejected before backup creation.
+- Evidence archive and independent SHA-256 verification succeeded. Repeated application reused the attachment and index keys.
+- Exact duplicate child-note cleanup, backup inspection, guarded restoration and repeated recovery preview succeeded.
+- Initially nonidentical test notes were corrected before cleanup. The code stayed unchanged.
+
+These results describe the v0.1.0 release checks. Repeat the disposable-group procedure to verify a new deployment.
