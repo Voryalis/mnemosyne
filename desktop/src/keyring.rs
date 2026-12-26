@@ -100,9 +100,9 @@ async fn run(mut cmd: Command, secret: Option<String>) -> Result<String, Error> 
 
 pub async fn change(action: Change, secret: String) -> Result<(), Error> {
     match action {
-        Change::Store if valid_key(&secret) => {
-            run(command("store", ZOTERO), Some(secret)).await.map(|_| ())
-        }
+        Change::Store if valid_key(&secret) => run(command("store", ZOTERO), Some(secret))
+            .await
+            .map(|_| ()),
         Change::Remove => run(command("clear", ZOTERO), None).await.map(|_| ()),
         Change::Store => Err(Error::Failed),
     }
@@ -164,7 +164,9 @@ mod tests {
                 .await
                 .is_ok()
         );
-        store_runtime_key("fixture-runtime_01".into()).await.unwrap();
+        store_runtime_key("fixture-runtime_01".into())
+            .await
+            .unwrap();
         assert_eq!(runtime_key().await.as_deref(), Some("fixture-runtime_01"));
         forget_runtime_key().await.unwrap();
         assert!(runtime_key().await.is_none());

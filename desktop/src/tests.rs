@@ -562,7 +562,9 @@ fn tunnel_requires_opt_in_and_drops_secret_input_on_navigation() {
     let _ = app.update(Message::Ui(Ui::Tunnel(tunnel::Action::Enable)));
     assert!(!app.config.chatgpt && !app.tunnel.running());
     let _ = app.update(Message::Ui(Ui::Navigate(Page::Connections)));
-    let _ = app.update(Message::Ui(Ui::Tunnel(tunnel::Action::Edit("fixture".into()))));
+    let _ = app.update(Message::Ui(Ui::Tunnel(tunnel::Action::Edit(
+        "fixture".into(),
+    ))));
     assert_eq!(app.tunnel.input, "fixture");
     let _ = app.update(Message::Ui(Ui::Navigate(Page::Overview)));
     assert!(app.tunnel.input.is_empty());

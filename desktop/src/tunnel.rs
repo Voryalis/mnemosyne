@@ -56,15 +56,31 @@ impl Status {
 
     pub fn help(self) -> &'static str {
         match self {
-            Self::NetworkWarning => "The tunnel reported a control-plane warning. Check your network and proxy. The client handles retries.",
-            Self::Occupied => "Another process may already be running the tunnel. Mnemosyne left it alone. Retry after it stops.",
-            Self::MissingClient => "Check ~/.local/opt/tunnel-client/tunnel-client, ~/.local/bin, /usr/local/bin or /usr/bin. The executable must not be writable by other users.",
-            Self::MissingProfile => "Check ~/.config/tunnel-client/mnemosyne.yaml and its permissions. Only the owner should have write access.",
-            Self::MissingKey => "Unlock Linux Secret Service and retry, or save your tunnel runtime key here.",
-            Self::Exited => "Check the runtime key and the Java command in the mnemosyne profile, then retry.",
+            Self::NetworkWarning => {
+                "The tunnel reported a control-plane warning. Check your network and proxy. The client handles retries."
+            }
+            Self::Occupied => {
+                "Another process may already be running the tunnel. Mnemosyne left it alone. Retry after it stops."
+            }
+            Self::MissingClient => {
+                "Check ~/.local/opt/tunnel-client/tunnel-client, ~/.local/bin, /usr/local/bin or /usr/bin. The executable must not be writable by other users."
+            }
+            Self::MissingProfile => {
+                "Check ~/.config/tunnel-client/mnemosyne.yaml and its permissions. Only the owner should have write access."
+            }
+            Self::MissingKey => {
+                "Unlock Linux Secret Service and retry, or save your tunnel runtime key here."
+            }
+            Self::Exited => {
+                "Check the runtime key and the Java command in the mnemosyne profile, then retry."
+            }
             Self::Unready => "Check that the profile serves its local status on 127.0.0.1:8081.",
-            Self::LocalReady => "To verify access, ask ChatGPT to list your Zotero libraries with Mnemosyne.",
-            _ => "The tunnel starts after Zotero finds a readable library and stops with the desktop session.",
+            Self::LocalReady => {
+                "To verify access, ask ChatGPT to list your Zotero libraries with Mnemosyne."
+            }
+            _ => {
+                "The tunnel starts after Zotero finds a readable library and stops with the desktop session."
+            }
         }
     }
 }
@@ -175,7 +191,9 @@ impl App {
         Task::perform(
             async move {
                 if enable && !key.is_empty() {
-                    keyring::store_runtime_key(key).await.map_err(|e| e.description())?;
+                    keyring::store_runtime_key(key)
+                        .await
+                        .map_err(|e| e.description())?;
                 }
                 tokio::task::spawn_blocking(move || Config::save_chatgpt(&path, enable))
                     .await

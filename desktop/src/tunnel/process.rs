@@ -32,7 +32,9 @@ fn executable(home: &Path) -> Option<PathBuf> {
     .into_iter()
     .find(|path| {
         path.metadata().is_ok_and(|meta| {
-            meta.is_file() && meta.permissions().mode() & 0o111 != 0 && meta.permissions().mode() & 0o022 == 0
+            meta.is_file()
+                && meta.permissions().mode() & 0o111 != 0
+                && meta.permissions().mode() & 0o022 == 0
         })
     })
 }
@@ -47,7 +49,10 @@ fn command(access: Access, key: String) -> Result<Command, Status> {
         .filter(|path| path.is_absolute())
         .unwrap_or_else(|| home.join(".config"));
     let profile = config.join("tunnel-client/mnemosyne.yaml");
-    if !profile.metadata().is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o022 == 0) {
+    if !profile
+        .metadata()
+        .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o022 == 0)
+    {
         return Err(Status::MissingProfile);
     }
     let mut command = Command::new(executable(&home).ok_or(Status::MissingClient)?);
@@ -76,7 +81,8 @@ fn vacant(address: SocketAddr) -> bool {
 fn ready(address: SocketAddr) -> std::io::Result<bool> {
     let mut stream = TcpStream::connect_timeout(&address, PROBE_TIMEOUT)?;
     stream.set_write_timeout(Some(PROBE_TIMEOUT))?;
-    stream.write_all(b"GET /readyz HTTP/1.1\r\nHost: 127.0.0.1:8081\r\nConnection: close\r\n\r\n")?;
+    stream
+        .write_all(b"GET /readyz HTTP/1.1\r\nHost: 127.0.0.1:8081\r\nConnection: close\r\n\r\n")?;
     let mut data = [0; 4096];
     let deadline = Instant::now() + PROBE_TIMEOUT;
     let mut used = 0;
@@ -89,9 +95,11 @@ fn ready(address: SocketAddr) -> std::io::Result<bool> {
         used += count;
     }
     let response = String::from_utf8_lossy(&data[..used]);
-    Ok(response.split_once("\r\n\r\n").is_some_and(|(header, body)| {
-        header.starts_with("HTTP/1.1 200 ") && body.trim() == "ready"
-    }))
+    Ok(response
+        .split_once("\r\n\r\n")
+        .is_some_and(|(header, body)| {
+            header.starts_with("HTTP/1.1 200 ") && body.trim() == "ready"
+        }))
 }
 
 // Drain both pipes without retaining or displaying the client's logs. In particular,
@@ -154,7 +162,10 @@ async fn monitor(
             let up = tokio::task::spawn_blocking(move || ready(address).unwrap_or(false))
                 .await
                 .unwrap_or(false);
-            let status = if recent.borrow().is_some_and(|time| time.elapsed().as_secs() < 30) {
+            let status = if recent
+                .borrow()
+                .is_some_and(|time| time.elapsed().as_secs() < 30)
+            {
                 Status::NetworkWarning
             } else if up {
                 Status::LocalReady
@@ -191,7 +202,10 @@ pub(super) async fn run(
     output: &mut Sender<Event>,
 ) -> Status {
     let prepare = async {
-        if !tokio::task::spawn_blocking(|| vacant(ADDRESS)).await.unwrap_or(false) {
+        if !tokio::task::spawn_blocking(|| vacant(ADDRESS))
+            .await
+            .unwrap_or(false)
+        {
             return Err(Status::Occupied);
         }
         let key = match env::var("CONTROL_PLANE_API_KEY") {
@@ -220,7 +234,11 @@ mod tests {
 
     #[test]
     fn only_a_ready_response_passes_and_a_listener_is_never_vacant() {
-        for (code, body, expected) in [(200, "ready", true), (200, "other", false), (503, "ready", false)] {
+        for (code, body, expected) in [
+            (200, "ready", true),
+            (200, "other", false),
+            (503, "ready", false),
+        ] {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let address = listener.local_addr().unwrap();
             assert!(!vacant(address));
@@ -241,7 +259,9 @@ mod tests {
     async fn control_plane_warning_survives_noisy_logs() {
         let (sender, receiver) = watch::channel(None);
         let mut bytes = vec![b'x'; 20000];
-        bytes.extend_from_slice(b"\n{\"component\":\"controlplane\",\"level\":\"WARN\",\"msg\":\"poll failed\"}\n");
+        bytes.extend_from_slice(
+            b"\n{\"component\":\"controlplane\",\"level\":\"WARN\",\"msg\":\"poll failed\"}\n",
+        );
         warnings(bytes.as_slice(), sender).await;
         assert!(receiver.borrow().is_some());
     }
@@ -257,7 +277,9 @@ mod tests {
             stop.send(()).unwrap();
         };
         let run = monitor(ADDRESS, command, cancel, &mut output);
-        let (status, ()) = timeout(Duration::from_secs(5), async { tokio::join!(run, send) }).await.unwrap();
+        let (status, ()) = timeout(Duration::from_secs(5), async { tokio::join!(run, send) })
+            .await
+            .unwrap();
         assert_eq!(status, Status::Idle);
         let (_stop, cancel) = oneshot::channel();
         let result = monitor(ADDRESS, Command::new("/bin/false"), cancel, &mut output).await;

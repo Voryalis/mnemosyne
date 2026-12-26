@@ -465,7 +465,9 @@ fn connections(app: &App, t: Tokens) -> Element<'_, Ui> {
         ],
         t,
     );
-    column![backend, chatgpt::controls(app, t)].spacing(15).into()
+    column![backend, chatgpt::controls(app, t)]
+        .spacing(15)
+        .into()
 }
 
 fn diagnostics(app: &App, t: Tokens) -> Element<'_, Ui> {

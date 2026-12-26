@@ -23,7 +23,7 @@ request = json.loads(sys.stdin.readline())
 assert request["method"] == "initialize"
 assert os.environ["MNEMOSYNE_ACCESS_MODE"] == "read-only"
 assert os.environ["ZOTERO_API_KEY"] == "SyntheticApprovalFixture"
-for variable in ("MNEMOSYNE_WRITE_LIBRARIES", "JAVA_TOOL_OPTIONS", "UNRELATED_FIXTURE_SECRET"):
+for variable in ("MNEMOSYNE_WRITE_LIBRARIES", "JAVA_TOOL_OPTIONS", "UNRELATED_FIXTURE_SECRET", "CONTROL_PLANE_API_KEY"):
     assert variable not in os.environ
 path = Path(sys.argv[2]).with_name("starts.log")
 with path.open("a") as log:
@@ -50,6 +50,57 @@ for line in sys.stdin:
     path.with_suffix(".discovered").touch()
 path.with_suffix(".stopped").touch()
 '''
+
+
+TUNNEL = '''#!/usr/bin/env python3
+import os
+from pathlib import Path
+import signal
+import sys
+import time
+
+assert sys.argv[1:] == ["run", "--profile", "mnemosyne"]
+assert os.environ["CONTROL_PLANE_API_KEY"] == "SyntheticRuntimeKey"
+assert os.environ["ZOTERO_API_KEY"] == "SyntheticApprovalFixture"
+assert os.environ["ZOTERO_GROUP_IDS"] == "42"
+assert os.environ["MNEMOSYNE_ACCESS_MODE"] == "read-only"
+for name in ("MNEMOSYNE_WRITE_LIBRARIES", "JAVA_TOOL_OPTIONS", "UNRELATED_FIXTURE_SECRET"):
+    assert name not in os.environ
+root = Path.home()
+def stop(*args):
+    (root / "tunnel.stopped").touch()
+    sys.exit(0)
+
+signal.signal(signal.SIGTERM, stop)
+with (root / "tunnel.log").open("a") as log:
+    print(os.getpid(), file=log)
+time.sleep(20)
+'''
+
+
+def verify_tunnel(root, binary, env, key, focus):
+    profile = root / "tunnel-client/mnemosyne.yaml"
+    profile.parent.mkdir()
+    profile.touch(mode=0o600)
+    launch = root / ".local/opt/tunnel-client/tunnel-client"
+    launch.parent.mkdir(parents=True)
+    launch.write_text(TUNNEL)
+    launch.chmod(0o700)
+    config = root / "mnemosyne-desktop/settings.json"
+    config.write_text(json.dumps({"jar": str(root / "approved.jar"), "groups": "42", "chatgpt": True}))
+    log = root / "tunnel.log"
+    env = dict(env, CONTROL_PLANE_API_KEY="SyntheticRuntimeKey")
+    with process([binary, "--display-backend", "x11"], env=env) as app:
+        target = visible_window(app.pid, env)
+        until(log.exists, "tunnel startup after discovery")
+        focus(target)
+        key("alt+r")
+        time.sleep(0.5)
+        key("alt+b")
+        until((root / "tunnel.stopped").exists, "tunnel shutdown with the backend")
+        if len(log.read_text().splitlines()) != 1:
+            raise AssertionError("Rechecking Zotero created a duplicate tunnel")
+        print("Approved tunnel started once with read-only routes and stopped with the backend.")
 
 
 def exercise(binary):
@@ -238,6 +289,9 @@ def exercise(binary):
                     "the keyboard-activated Save button",
                 )
                 print("Reverse Tab reached Save settings at the minimum window size.")
+
+
+            verify_tunnel(root, binary, env, key, focus_window)
 
 
 if __name__ == "__main__":

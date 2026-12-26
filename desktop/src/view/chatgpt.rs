@@ -15,7 +15,9 @@ pub(super) fn controls(app: &App, t: Tokens) -> Element<'_, Ui> {
     let idle = !tunnel.saving && !app.closing;
     let button = |event| idle.then_some(Ui::Tunnel(event));
     let mut controls = column![
-        text(tunnel.status.help()).size(theme::TEXT).color(t.secondary),
+        text(tunnel.status.help())
+            .size(theme::TEXT)
+            .color(t.secondary),
     ]
     .spacing(9);
     let mut actions = Row::new().spacing(8);
@@ -26,15 +28,19 @@ pub(super) fn controls(app: &App, t: Tokens) -> Element<'_, Ui> {
                 .size(theme::SMALL).color(t.secondary),
         );
         if inherited {
-            controls = controls.push(text("Using the runtime key supplied at launch.").size(theme::SMALL));
+            controls =
+                controls.push(text("Using the runtime key supplied at launch.").size(theme::SMALL));
         } else {
             controls = controls.push(
-                text_input("Tunnel runtime key • saved in Linux Secret Service", &tunnel.input)
-                    .secure(true)
-                    .size(theme::TEXT)
-                    .padding([6, 8])
-                    .on_input_maybe(idle.then_some(|key| Ui::Tunnel(Action::Edit(key))))
-                    .style(move |_, status| t.input(status)),
+                text_input(
+                    "Tunnel runtime key • saved in Linux Secret Service",
+                    &tunnel.input,
+                )
+                .secure(true)
+                .size(theme::TEXT)
+                .padding([6, 8])
+                .on_input_maybe(idle.then_some(|key| Ui::Tunnel(Action::Edit(key))))
+                .style(move |_, status| t.input(status)),
             );
         }
         let (label, event) = if !tunnel.input.is_empty() {
