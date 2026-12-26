@@ -1,6 +1,6 @@
 # MNEMOSYNE v0.1.0
 
-Draft for review
+[Published release](https://github.com/Voryalis/mnemosyne/releases/tag/v0.1.0)
 
 MNEMOSYNE's first versioned release connects MCP clients to Zotero personal and group libraries for research and controlled maintenance.
 
@@ -12,4 +12,4 @@ MNEMOSYNE's first versioned release connects MCP clients to Zotero personal and 
 
 Java 21 is required. The POSIX maintenance worker requires Python 3.10 or newer. SOCKS5 maintenance additionally requires PySocks. The service defaults to read-only access.
 
-The deployed pre-release build passed library discovery, SOCKS5 maintenance previews and duplicate detection across five Zotero libraries. Evidence archiving and guarded restoration are covered by simulated integration tests. Complete the [live disposable-group verification](release-verification.md) before publishing.
+The [release checks](release-verification.md#release-results) covered library discovery, SOCKS5 maintenance previews, evidence archiving and guarded restoration. The live write tests used a disposable group.

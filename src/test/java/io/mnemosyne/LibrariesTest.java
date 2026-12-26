@@ -219,6 +219,50 @@ class LibrariesTest {
     }
 
     @Test
+    void refreshDuringIndexedReadCannotSwitchItsCitationToAnotherGroup() {
+        class Upstream {
+            int groupId = 43;
+            ResearchTools tools;
+
+            Reply respond(Request request) {
+                return switch (request.url().encodedPath()) {
+                    case "/keys/current" -> identity(ALL_WRITE);
+                    case "/users/42/groups" -> page(1, "[" +
+                            group(groupId, "Team", "members", "members", "9", "[42]") + "]");
+                    case "/groups/43/items/TESTFILE/fulltext" -> {
+                        groupId = 44;
+                        assertFalse(call(tools, "refresh_libraries", Map.of()).isError());
+                        yield json("{\"content\":\"original passage\"}");
+                    }
+                    case "/groups/43/items/TESTFILE" -> json("""
+                            {"key":"TESTFILE","data":{"parentItem":"TESTBOOK"}}
+                            """);
+                    case "/groups/43/items/TESTBOOK" -> json("""
+                            {"key":"TESTBOOK","data":{"title":"Original citation"}}
+                            """);
+                    case "/groups/44/items/TESTFILE" -> json("""
+                            {"key":"TESTFILE","data":{"title":"New library"}}
+                            """);
+                    default -> throw new AssertionError(request.url().encodedPath());
+                };
+            }
+        }
+        var upstream = new Upstream();
+        upstream.tools = new ResearchTools(mock(upstream::respond), configure("", "auto", "", "read-only"));
+        var args = Map.<String, Object>of("key", "TESTFILE");
+        var read = call(upstream.tools, "read_indexed_text", args);
+        assertFalse(read.isError());
+        var result = Zotero.JSON.readTree(((TextContent) read.content().getFirst()).text());
+        assertEquals("original passage", result.path("text").asText());
+        assertEquals("Original citation", result.path("source").path("bibliography").path("title").asText());
+
+        var next = call(upstream.tools, "get_reference", args);
+        assertFalse(next.isError());
+        var reference = Zotero.JSON.readTree(((TextContent) next.content().getFirst()).text());
+        assertEquals("New library", reference.path("data").path("title").asText());
+    }
+
+    @Test
     void rejectsUnsafeAutoConfiguration() {
         assertThrows(IllegalArgumentException.class, () -> new Config(Map.of("ZOTERO_GROUP_IDS", "auto")));
         assertThrows(IllegalArgumentException.class, () -> configure("42", "43,auto", "auto", "read-only"));

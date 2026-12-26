@@ -1,8 +1,21 @@
 # Deploying for ChatGPT
 
-Run MNEMOSYNE under a dedicated account on the same host or network namespace as the gateway. Start with a Zotero key whose read access is limited to the libraries your app users can see. Use HTTPS on the gateway with a certificate trusted by ChatGPT. Keep the JVM listener on its built-in loopback address.
+Choose an [authorized tunnel](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels) for a private stdio server or an [HTTPS gateway](#gateway-setup) for the HTTP transport. Start with a Zotero key limited to the libraries your users should see.
+
+## Check a tunnel connection
+
+Check each step from the machine that runs the client. The examples assume a profile named `mnemosyne` and a local listener on port 8081. Use the profile and address shown in your own startup summary.
+
+1. Run `tunnel-client doctor --profile mnemosyne --explain` with the same environment as your launcher. A second shell may lack credentials that the launcher loads privately.
+2. With the client running, check `curl --noproxy '*' -i --max-time 5 http://127.0.0.1:8081/readyz`. This checks local readiness at that moment. Look at subsequent polling messages for connection failures.
+3. If the client reports a TLS handshake timeout contacting `api.openai.com`, check its outbound HTTPS route. The [tunnel client proxy settings](https://github.com/openai/tunnel-client/blob/master/docs/configuration.md#outbound-http-proxy) govern this connection. `MNEMOSYNE_PROXY` controls the Java and Python connections to Zotero.
+4. From the connected client, call `list_libraries`, then `list_collections` with an accessible alias and `limit` set to 1. The first call can return cached discovery data. The second requests a page from Zotero.
+
+Keep the tunnel launcher running during the checks. The desktop uses its own local session. Remove identifiers and secrets before sharing logs.
 
 ## Gateway setup
+
+Run Mnemosyne under a dedicated account on the same host or network namespace as the gateway. Use HTTPS on the gateway with a certificate trusted by ChatGPT. Keep the JVM listener on its built-in loopback address.
 
 Deploy an MCP-compatible OAuth 2.1 gateway and authorization server using the provider's documentation. The two services can be integrated in one gateway.
 
