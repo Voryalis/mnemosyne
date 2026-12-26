@@ -1,6 +1,15 @@
 # Native desktop architecture
 
-The Cargo workspace contains one crate. Iced owns window events and widgets, `main.rs` coordinates messages and asynchronous tasks, `view.rs` renders the desktop, `theme.rs` and `icons.rs` supply shared styles and original vector graphics, `config.rs` handles settings, `layout.rs` defines logical width breakpoints, `environment.rs` owns bounded Linux discovery, `keyring.rs` scopes OS credential operations, `research.rs` models read-only requests and replies, and `backend.rs` owns process and protocol state. The Maven project and Python worker retain their existing entry points and deployment models.
+The desktop uses one Rust crate. Iced delivers each event to `App::update` in `main.rs`. This is the single point that decides whether to keep working, stop the owned backend, or exit after an operation finishes.
+
+| Area | Source | Responsibility |
+| --- | --- | --- |
+| Setup | [setup.rs](../desktop/src/setup.rs) | Review discovered JARs, prepare routes and handle keyring changes |
+| Settings | [settings.rs](../desktop/src/settings.rs) | Keep draft and approved settings separate, serialize saves and preserve the current theme |
+| Session | [session.rs](../desktop/src/session.rs) | Coordinate the launch probe, manual start, discovery, cancellation and shutdown |
+| Research | [reading.rs](../desktop/src/reading.rs) | Select readable libraries, validate evidence requests, track results and restore reading positions |
+| Transport | [backend.rs](../desktop/src/backend.rs) | Own the child process and MCP stream. Discard a session after cancellation, timeout or protocol failure |
+| Presentation | [view.rs](../desktop/src/view.rs) | Render screens and emit UI events |
 
 ## Backend boundary
 

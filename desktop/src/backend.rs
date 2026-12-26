@@ -480,19 +480,33 @@ impl Client {
             _ = cancel => Err(Problem::Canceled),
             reply = self.read(library, query) => reply,
         };
-        // An interrupted read may have consumed a partial frame.
+        self.finish_request(result).await
+    }
+
+    pub async fn discover_cancellable(
+        mut self,
+        cancel: tokio::sync::oneshot::Receiver<()>,
+    ) -> (Option<Self>, Result<Discovery, Problem>) {
+        let result = tokio::select! {
+            biased;
+            _ = cancel => Err(Problem::Canceled),
+            reply = self.discover() => reply,
+        };
+        self.finish_request(result).await
+    }
+
+    async fn finish_request<T>(
+        mut self,
+        result: Result<T, Problem>,
+    ) -> (Option<Self>, Result<T, Problem>) {
+        // Cancellation, malformed frames and timeouts leave the stream unsafe to reuse.
         if matches!(
             result,
             Err(Problem::Canceled | Problem::Timeout | Problem::Protocol | Problem::Exited)
         ) || self.exited()
         {
             self.stop().await;
-            let result = if result.is_ok() {
-                Err(Problem::Exited)
-            } else {
-                result
-            };
-            (None, result)
+            (None, result.and(Err(Problem::Exited)))
         } else {
             (Some(self), result)
         }
@@ -652,20 +666,27 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn checks_backend_version_and_stops_owned_process() {
+    async fn discovery_keeps_a_healthy_session_and_stops_on_cancellation() {
         let fixture = r#"read -r line
 printf '%s\n' '{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":"2025-03-26","capabilities":{"tools":{}},"serverInfo":{"name":"MNEMOSYNE","version":"0.1.0"}}}'
 read -r line
 read -r line
 printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"structuredContent":{"libraryDetails":[],"discoveryStatus":"ok"}}}'
 while read -r line; do :; done"#;
-        let mut client = Client::launch(command(fixture), REQUEST_TIMEOUT)
+        let client = Client::launch(command(fixture), REQUEST_TIMEOUT)
             .await
             .unwrap();
         assert_eq!(client.version, "0.1.0");
-        assert_eq!(client.discover().await.unwrap().discovery_status, "ok");
+        let (_cancel, receiver) = tokio::sync::oneshot::channel();
+        let (client, discovery) = client.discover_cancellable(receiver).await;
+        assert_eq!(discovery.unwrap().discovery_status, "ok");
+        let mut client = client.expect("successful discovery keeps the session open");
         assert!(!client.exited());
-        client.stop().await;
+        let (cancel, receiver) = tokio::sync::oneshot::channel();
+        cancel.send(()).unwrap();
+        let (client, result) = client.discover_cancellable(receiver).await;
+        assert!(client.is_none());
+        assert!(matches!(result, Err(Problem::Canceled)));
     }
 
     #[tokio::test]
